@@ -77,8 +77,12 @@ class CombinedDashboardRuntime:
 
     def _pause(self, owner, paused):
         self._paused[owner] = paused
-        if owner == self.owner and paused != self._detection_paused:
+
+        if owner == self.owner:
             self._detection_paused = paused
+
+            # Repeated False requests also mean:
+            # start a fresh detection cycle after HOME.
             self._detection_control(paused)
 
     def audit(self, event, **data):
