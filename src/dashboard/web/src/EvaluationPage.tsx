@@ -1,12 +1,63 @@
 import { Header } from "./components/Header";
 import { Panel } from "./components/Panel";
 import type { Condition } from "./types/messages";
+import { useEffect, useState } from "react";
 import "./EvaluationPage.css";
 
 // Shell only: the content and data format of this page are decided after the pilot (team plan W4).
 
 const CONDITIONS: Condition[] = ["C1_MANUAL", "C2_STATIC", "C3_ADAPTIVE"];
 const SHORT: Record<Condition, string> = { C1_MANUAL: "Manual", C2_STATIC: "Static", C3_ADAPTIVE: "Adaptive" };
+type MetricValue = {
+  n?: number;
+  mean?: number | null;
+  sd?: number | null;
+};
+
+type EvaluationResults = {
+  conditions?: Record<
+    string,
+    {
+      available?: boolean;
+      metrics?: Record<string, MetricValue>;
+    }
+  >;
+};
+
+const METRIC_KEYS: Record<string, string> = {
+  "EMG commands": "commands",
+  "Selection time": "selection_time_s",
+  "Incorrect selections": "incorrect_rate",
+  "First-option acceptance": "first_option_acceptance_rate",
+  "Grasp success": "grasp_success_rate",
+  "False activations": "false_activation_rate",
+  Workload: "raw_tlx",
+  "Perceived control": "control_score",
+  Confidence: "confidence_score",
+  "Ease of use": "sus_score",
+};
+
+function formatMetric(
+  metric: MetricValue | undefined,
+  name: string,
+): string {
+  if (!metric || metric.n === 0 || metric.mean == null) return "--";
+
+  const percentageMetrics = [
+    "Incorrect selections",
+    "First-option acceptance",
+    "Grasp success",
+    "False activations",
+  ];
+
+  const value = percentageMetrics.includes(name)
+    ? `${(metric.mean * 100).toFixed(1)}%`
+    : metric.mean.toFixed(2);
+
+  return metric.sd == null
+    ? value
+    : `${value} ± ${metric.sd.toFixed(2)}`;
+}
 
 const METRICS = [
   { name: "EMG commands", how: "Gestures from menu shown to confirm" },
@@ -24,7 +75,13 @@ const QUESTIONNAIRES = [
   { name: "Ease of use", how: "System Usability Scale" },
 ];
 
-function ResultTable({ rows }: { rows: { name: string; how: string }[] }) {
+function ResultTable({
+  rows,
+  results,
+}: {
+  rows: { name: string; how: string }[];
+  results: EvaluationResults | null;
+}) {
   return (
     <table className="rt">
       <thead>
@@ -47,11 +104,19 @@ function ResultTable({ rows }: { rows: { name: string; how: string }[] }) {
               <span className="rt-metric">{r.name}</span>
               <span className="rt-how">{r.how}</span>
             </th>
-            {CONDITIONS.map((c) => (
-              <td key={c} className="rt-cell num">
-                --
-              </td>
-            ))}
+            {CONDITIONS.map((c) => {
+              const condition = results?.conditions?.[c];
+              const metricKey = METRIC_KEYS[r.name];
+              const metric = condition?.metrics?.[metricKey];
+
+              return (
+                <td key={c} className="rt-cell num">
+                  {condition?.available
+                    ? formatMetric(metric, r.name)
+                    : "--"}
+                </td>
+              );
+            })}
           </tr>
         ))}
       </tbody>
@@ -124,8 +189,58 @@ function Ghost({ title, sketch }: { title: string; sketch: React.ReactNode }) {
 }
 
 export function EvaluationPage() {
-  return (
+    const [results, setResults] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+    let active = true;
+
+    const fetchResults = async () => {
+      try {
+        const response = await fetch("/api/evaluation");
+
+        if (!response.ok) {
+          throw new Error("Waiting for evaluation data...");
+        }
+
+        const data = await response.json();
+
+        if (active) {
+          setResults(data);
+          setError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : "Could not load evaluation"
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchResults();
+
+    const interval = window.setInterval(fetchResults, 2000);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
+    return (
     <div className="eval">
+      {loading && !results && (
+        <p role="status">Loading evaluation results...</p>
+      )}
+
+      {error && (
+        <p role="alert">{error}</p>
+      )}
       <Header />
 
       <section className="eval-hero">
@@ -147,10 +262,10 @@ export function EvaluationPage() {
 
       <div className="eval-grid">
         <Panel area="eval-metrics" title="Interaction metrics" subtitle="Mean and standard deviation per condition">
-          <ResultTable rows={METRICS} />
+          <ResultTable rows={METRICS} results={results as EvaluationResults | null} />
         </Panel>
         <Panel area="eval-questionnaires" title="Questionnaires" subtitle="After each condition block">
-          <ResultTable rows={QUESTIONNAIRES} />
+          <ResultTable rows={QUESTIONNAIRES} results={results as EvaluationResults | null} />
         </Panel>
         <Panel area="eval-analysis" title="Analysis" subtitle="Figures for the report">
           <div className="ghosts">

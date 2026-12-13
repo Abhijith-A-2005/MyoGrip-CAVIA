@@ -1,10 +1,13 @@
 """FastAPI app: dashboard WebSocket, health check and the built dashboard UI."""
 
+
 from __future__ import annotations
+from ..eval.__main__ import run as run_evaluation
 
 import asyncio
 import logging
 import time
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable
@@ -59,6 +62,7 @@ def create_app(
     frames: FrameReceiver | None = None,
     on_shutdown: Callable[[], None] | None = None,
     history: HistoryReader | None = None,
+    evaluation_log: Path | None = None,
 ) -> FastAPI:
     """`on_key` and `on_control` run on the server thread; keep them short and thread-safe.
 
@@ -84,9 +88,67 @@ def create_app(
     @app.get("/api/history", response_model=None)
     def user_history(user: str = Query(min_length=1, max_length=64)) -> dict | JSONResponse:
         if history is None:
-            return JSONResponse({"detail": "No preference history on this server"}, status_code=404)
+            return JSONResponse({"detail": "No preference history on this server"}, status_code=404,)
         return history(user.strip())
+    evaluation_cache_key = None
+    evaluation_cache = None
 
+    @app.get("/api/evaluation", response_model=None)
+    def evaluation_results() -> dict | JSONResponse:
+        nonlocal evaluation_cache_key, evaluation_cache
+
+        if evaluation_log is None or not evaluation_log.is_file():
+            return JSONResponse(
+                {"detail": "No active evaluation session"},
+                status_code=404,
+            )
+
+        try:
+            stat = evaluation_log.stat()
+            cache_key = (stat.st_mtime_ns, stat.st_size)
+
+            # Reuse results until the live session log changes.
+            if cache_key == evaluation_cache_key and evaluation_cache is not None:
+                return evaluation_cache
+
+            if stat.st_size == 0:
+                return JSONResponse(
+                    {"detail": "Waiting for session events"},
+                    status_code=404,
+                )
+
+            output_dir = (
+                Path("data/results/live")
+                / evaluation_log.stem
+            )
+
+            run_evaluation(evaluation_log, output_dir)
+
+            results_path = output_dir / "results.json"
+
+            with results_path.open("r", encoding="utf-8") as file:
+                results = json.load(file)
+
+            if not isinstance(results, dict):
+                raise ValueError("Invalid evaluation results format")
+
+            evaluation_cache = results
+            evaluation_cache_key = cache_key
+
+            return results
+
+        except (OSError, ValueError, json.JSONDecodeError):
+            log.exception("Could not generate live evaluation results")
+            return JSONResponse(
+                {"detail": "Could not generate evaluation results"},
+                status_code=500,
+            )
+        except Exception:
+            log.exception("Live evaluation failed")
+            return JSONResponse(
+                {"detail": "Live evaluation failed"},
+                status_code=500,
+            )
     @app.get("/video", response_model=None)
     def video() -> JSONResponse | StreamingResponse:
         if frames is None or frames.latest() is None:

@@ -290,6 +290,7 @@ def main(argv=None):
             frames=frames,
             on_shutdown=stack.close,
             history=lambda user: read_history(runtime.history_db, user),
+            evaluation_log=log_path,
         )
 
         runtime.start()
