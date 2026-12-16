@@ -31,7 +31,8 @@ class _ControllerHub(Hub):
 
 class CombinedDashboardRuntime:
     def __init__(self, hub, session, *, db, device=None, log_file=None, feed=None,
-                 detection_control=None, result_timeout=2.0, clock=time.monotonic):
+                 detection_control=None, camera_mode_control=None, result_timeout=2.0,
+                 clock=time.monotonic):
         self.hub, self.session, self.device = hub, session, device
         self.feed, self.clock = feed, clock
         self.owner = "keyboard"
@@ -43,6 +44,7 @@ class CombinedDashboardRuntime:
         self._paused = {"keyboard": False, "firmware": False}
         self._detection_paused = False
         self._detection_control = detection_control or (lambda paused: None)
+        self._camera_mode_control = camera_mode_control or (lambda: None)
         self._vision = None
         self._firmware_error = None
         self._sync_users_needed = False
@@ -191,6 +193,9 @@ class CombinedDashboardRuntime:
             self._blocked.intersection_update(data)
             self.active.keyboard_state(tuple(self._held - self._blocked))
         elif kind == "control":
+            if data.get("action") == "cycle_camera_mode":
+                self._camera_mode_control()
+                return
             if data.get("action") in {"device_setup", "device_command"}:
                 if self.owner != "firmware":
                     self.hub.publish("notice", {"action": data["action"], "ok": False,

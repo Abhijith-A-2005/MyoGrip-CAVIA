@@ -35,6 +35,7 @@ def offline_system():
     return {
         "camera": {
             "status": "down",
+            "mode": None,
             "source": "XIAO",
             "fps": 0.0,
             "latency_ms": 0,
@@ -243,6 +244,7 @@ def main(argv=None):
             log_file=session_log,
             result_timeout=args.result_timeout,
             detection_control=getattr(source, "set_paused", None),
+            camera_mode_control=getattr(source, "cycle_camera_mode", None),
             **runtime_options,
         )
 

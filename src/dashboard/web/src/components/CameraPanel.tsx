@@ -135,11 +135,14 @@ export function CameraPanel({ focused }: { focused: boolean }) {
         </span>
         {camera && !stale && !offline && (
           <span className="cam-stats num">
-            {camera.source === "LAPTOP" ? "Laptop camera (dev), " : ""}
+            {camera.mode && `Mode: ${camera.mode} · `}
+            {camera.source === "LAPTOP" ? "Active: laptop camera · " : `Active: ${camera.source} · `}
             {camera.fps.toFixed(1)} fps{camera.latency_ms > 0 ? `, ${camera.latency_ms} ms` : ""}
           </span>
         )}
       </div>
+
+      <span className="cam-cycle-hint"><kbd>C</kbd> · Cycle camera mode</span>
 
       {(stale || offline) && (
         <div className="cam-fault" role="status">

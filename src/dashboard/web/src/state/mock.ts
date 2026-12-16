@@ -208,8 +208,8 @@ export function startMock(params: URLSearchParams): Transport {
 
   const system = (t: number): SystemMsg => ({
     camera: cameraLost
-      ? { status: "stale", source: "XIAO", fps: 0, latency_ms: 0 }
-      : { status: "live", source: "XIAO", fps: 17.4 + Math.sin(t * 0.7) * 0.9, latency_ms: 132 + Math.round(Math.sin(t * 1.3) * 14) },
+      ? { status: "stale", mode: "AUTO", source: "XIAO", fps: 0, latency_ms: 0 }
+      : { status: "live", mode: "AUTO", source: "XIAO", fps: 17.4 + Math.sin(t * 0.7) * 0.9, latency_ms: 132 + Math.round(Math.sin(t * 1.3) * 14) },
     vision: { status: cameraLost ? "degraded" : "ok", model: "yolo26n" },
     hand_link: { status: "connected", battery_pct: 82 },
     emg_source: "keyboard",

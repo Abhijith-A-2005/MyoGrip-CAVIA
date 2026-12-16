@@ -113,6 +113,10 @@ class LiveVision:
             self._generation += 1
             self._result = None
 
+    def cycle_camera_mode(self):
+        """Cycle the configured source mode without changing preview or inference workers."""
+        return self.stream.cycle_mode()
+
     def latest(self):
         """Return the newest detection once, without queuing old results."""
         with self._lock:
@@ -169,6 +173,7 @@ class LiveVision:
         return {
             "camera": {
                 "status": "live" if fresh else "down",
+                "mode": self.stream.mode.upper(),
                 "source": snapshot["source"] if snapshot else "XIAO",
                 "fps": float(fps) if fresh else 0.0,
                 # End-to-end latency is not measured here.

@@ -235,7 +235,7 @@ then incremental messages.
 | `menu` | `MenuProposal` (§3), or `null` to clear both menus | on lock, and on return to HOME |
 | `fsm` | `FsmStatus` (§5) **plus** `returning: bool` (HE controlled opening in progress) | every change, ≥10 Hz in actuation |
 | `emg` | `EmgInput` (§4) | each discrete event and each activity change |
-| `system` | `{camera: {status, source, fps, latency_ms}, vision: {status, model}, hand_link: {status, battery_pct}, emg_source}` | about 1 Hz |
+| `system` | `{camera: {status, mode, source, fps, latency_ms}, vision: {status, model}, hand_link: {status, battery_pct}, emg_source}` | about 1 Hz; camera `mode` is the configured AUTO/XIAO/LAPTOP mode, while `source` is the active camera |
 | `session` | `{participant, condition, trial, trial_active, task, practice, rest, rest_active}` | on change |
 | `tasks` | `{tasks: [{id, object, region, target_grip}]}` | on connect |
 | `users` | `{current, users: [{user, created_at, selections, accepted, last_used}]}` | on connect, add, switch, and after each learned selection |
