@@ -65,7 +65,8 @@ class BleDeviceLink(DeviceLink):
         return boards[0]
 
     async def _session(self, client):
-        if await client.read_gatt_char(CAVIA_UUID) != b"CAVIA/1":
+        version = await asyncio.wait_for(client.read_gatt_char(CAVIA_UUID), timeout=8)
+        if version != b"CAVIA/1":
             raise OSError("Incompatible CAVIA BLE firmware")
         assembler = LineAssembler()
         self._opened()
@@ -91,12 +92,13 @@ class BleDeviceLink(DeviceLink):
                     failure = exc
 
         try:
-            await client.start_notify(CAVIA_UUID, notify)
+            await asyncio.wait_for(client.start_notify(CAVIA_UUID, notify), timeout=8)
             started = self.clock()
             while client.is_connected and not self.stop_event.is_set():
                 if failure:
                     raise failure
-                if self.clock() - (self.advanced if self.advanced is not None else started) > 2 * FRESH_SECONDS:
+                last_progress = self.advanced if self.advanced is not None else started
+                if self.clock() - last_progress > 2 * FRESH_SECONDS:
                     raise OSError("BLE telemetry stopped advancing")
                 command = self._next_command()
                 if command:

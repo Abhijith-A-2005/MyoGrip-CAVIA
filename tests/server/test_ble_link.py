@@ -1,12 +1,17 @@
 import argparse
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from cavia.server.ble_link import BleDeviceLink, CAVIA_UUID, LineAssembler
 from cavia.server.device_link import DeviceLink, add_device_options, create_link
+from cavia.server.device_runtime import DeviceDashboardRuntime
+from cavia.server.hub import Hub
+from cavia.server.session import Session
 from test_device_link import frame
+from test_device_runtime import Clock, home
 
 
 def fragments(raw, size=18, ident=255):
@@ -110,3 +115,64 @@ def test_ble_session_uses_common_state_and_drops_old_commands_and_callbacks():
     for packet in fragments(frame(samples=50).encode()):
         client.callback(None, packet)
     assert not link.drain()
+
+
+def test_dashboard_round_trip_with_fragmented_notifications():
+    clock, hub = Clock(), Hub()
+    link = BleDeviceLink(clock=clock)
+    runtime = DeviceDashboardRuntime(hub, Session(hub.publish), device=link,
+                                     db=":memory:", clock=clock)
+    state = home()
+
+    class Board:
+        is_connected = True
+
+        def publish(self, **changes):
+            clock.now += 0.06
+            state.update(samples=state["samples"] + 25, **changes)
+            for packet in fragments(b"MYOGRIP_FSM: MGSTATE " + json.dumps(state).encode()):
+                self.notify(None, packet)
+            runtime.tick(0.06)
+
+        async def read_gatt_char(self, uuid):
+            return b"CAVIA/1"
+
+        async def start_notify(self, uuid, notify):
+            self.notify = notify
+            self.publish()
+            self.publish()
+
+        async def write_gatt_char(self, uuid, data, *, response):
+            assert response and data.endswith(b"\n")
+            code, *args = data.decode().split()
+            if code == "K":
+                boot, session, sequence, mask = map(int, args)
+                assert (boot, session, mask) == (state["boot"], 1, 0)
+                self.publish(keyboard_connected=1, keyboard_session=session, keyboard_sequence=sequence)
+                if sequence == 1:
+                    assert runtime.keyboard_ready()
+                    runtime.receive_vision(dict(ts=clock(), state="LOCKED", stable=True,
+                                                object="cup", region="handle", region_confidence=0.9))
+                    runtime.tick(0)
+                return
+            assert code == "@"
+            words = list(map(int, args))
+            assert words[:2] == [state["boot"], state["revision"]]
+            self.publish(menu_id=words[2], revision=2, loaded=1, state="ADAPTIVE",
+                         adaptive_count=words[4], adaptive=words[5:9],
+                         full_count=words[9], full=words[10:14])
+            assert words[2] in runtime.accepted_menus
+            self.publish(state="CLOSING", gesture="LF", gesture_seq=1, activity="FLEX_ACTIVE",
+                         active=words[5], progress=0.125, menu_ready=0, revision=3)
+            assert hub.latest("fsm")["grip_progress"] == 0.125
+            self.publish(state="HOLDING", activity="REST", progress=0.173, revision=4)
+            assert hub.latest("fsm")["grip_progress"] == 0.173
+            link.stop_event.set()
+
+    runtime.open()
+    try:
+        async def run():
+            await asyncio.wait_for(link._session(Board()), timeout=2)
+        asyncio.run(run())
+    finally:
+        runtime.close()
