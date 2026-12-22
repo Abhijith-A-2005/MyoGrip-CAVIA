@@ -117,7 +117,8 @@ hold `emg_armed`: whether it could detect gestures at that moment. A quiet rest 
 activations only when it is true at both ends.
 `confirmed.data.interaction_id` identifies the selection (`null` when the board selection is not learned), and
 `preference_update.data.selection` is the stored selection, from the keyboard and the board alike. The last
-update for an `interaction_id` wins, since an accepted selection can still be cancelled.
+update for an `interaction_id` wins, since an accepted selection can still be cancelled. It can be logged after
+`trial_end`, so match it by `interaction_id`; a cancellation after `trial_end` is not the user backing out.
 Gestures are logged as `key_down` from the keyboard and as `emg` from the board. Both controllers write to one
 file and number menus separately, so match `menu_id` together with `data.controller`.
 

@@ -127,6 +127,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
 
     for session, session_records in by_session.items():
         session_records.sort(key=lambda r: (r["ts"], r.get("_line", 0)))
+        settled = [_selection_payload(r) for r in session_records if r.get("type") == "preference_update"]
         meta = metadata.get(session, {})
         started: dict[str, Any] = {}               # data of the latest session_start
         on_screen: dict[Any, dict[str, Any]] = {}  # controller -> its menu that is still showing, and whether it was confirmed
@@ -233,24 +234,21 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             target_first = items[0] == target if target_in_menu is not None and items else None
             target_rank = items.index(target) + 1 if target is not None and target in items and confirmed_menu else None
 
-            selection_updates = []
-            for r in in_trial:
-                if r.get("type") == "preference_update":
-                    selection_updates.append((r, _selection_payload(r)))
-            matching_update = None
-            if selection_updates:
-                # Prefer an update whose interaction ID matches the first confirmation; otherwise match grip.
-                # The last one wins: an accepted selection can still be cancelled.
-                interaction_id = confirm_data.get("interaction_id")
-                matching_update = next(
-                    (s for _, s in reversed(selection_updates) if interaction_id and s.get("interaction_id") == interaction_id),
-                    None,
-                )
-                if matching_update is None:
-                    matching_update = next((s for _, s in selection_updates if str(s.get("grip", "")).upper() == (first_grip or "")), selection_updates[0][1])
+            # A choice is settled about 2 s after confirming, or when the grip is left, which can be after
+            # the trial has ended: match by interaction ID. The last update wins, as an accepted one can
+            # still be cancelled. Updates without an ID are matched by grip, within the trial only.
+            interaction_id = confirm_data.get("interaction_id")
+            in_time = [_selection_payload(r) for r in in_trial if r.get("type") == "preference_update"]
+            own = [u for u in in_time if interaction_id and u.get("interaction_id") == interaction_id]
+            unnamed = [u for u in in_time if not u.get("interaction_id")]
+            unnamed = [u for u in unnamed if str(u.get("grip", "")).upper() == (first_grip or "")] or unnamed
+            late = [u for u in settled if interaction_id and u.get("interaction_id") == interaction_id]
+            matching_update = own[-1] if own else late[-1] if late else unnamed[0] if unnamed else None
             from_full_menu = _as_bool(matching_update.get("from_full_menu")) if matching_update else None
             compatible = _as_bool(matching_update.get("compatible")) if matching_update else None
             selection_status = matching_update.get("status") if matching_update else None
+            if late and not own and selection_status == "cancelled":
+                selection_status = None   # the trial was already over: the user did not back out
             override = (first_grip not in items) if first_grip is not None and confirmed_menu else None
             grasp_success = _as_bool(end_data.get("grasp_success")) if end_record else None
             technical_fault, fault_reason = _has_technical_fault(in_trial)

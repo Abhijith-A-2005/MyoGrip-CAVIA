@@ -608,3 +608,38 @@ def test_choosing_again_from_the_previous_trials_menu_is_a_valid_trial():
     row = process(records)[0][1]
     assert (row["status"], row["commands"]) == ("valid", 2)
     assert row["selection_time_s"] == pytest.approx(3.0)
+
+
+def quick_trial(t0, number, *, from_full_menu, settled, status="cancelled"):
+    """A trial ended 1 s after confirming; its selection is settled (and logged) at `settled`."""
+    choice = {"interaction_id": f"i{number}", "grip": "POWER", "from_full_menu": int(from_full_menu),
+              "compatible": int(not from_full_menu), "status": status}
+    return [
+        rec(t0, "trial_start", {"trial": number, "target_grip": "POWER", "practice": False}, trial=number),
+        menu(t0 + 1, number, ["PINCH"] if from_full_menu else ["POWER"]),
+        rec(t0 + 2, "key_down", {"key": "a"}, trial=number),
+        rec(t0 + 2, "confirmed", {"menu_id": number, "interaction_id": f"i{number}", "grip": "POWER"}, trial=number),
+        rec(t0 + 3, "trial_end", {"trial": number, "grasp_success": True}, trial=None),
+        rec(settled, "preference_update", {"selection": choice}, trial=None),
+    ]
+
+
+def test_choice_settled_after_the_trial_still_belongs_to_it():
+    records = [*quick_trial(0, 1, from_full_menu=True, settled=3.5), *quick_trial(10, 2, from_full_menu=False, settled=14, status="accepted")]
+    first, second = process(records)[0]
+    assert (first["from_full_menu"], first["compatible"]) == (True, False)
+    assert (second["from_full_menu"], second["compatible"], second["selection_status"]) == (False, True, "accepted")
+
+
+def test_leaving_the_grip_after_the_trial_is_not_a_user_cancellation():
+    trials, _ = process(quick_trial(0, 1, from_full_menu=False, settled=3.5))
+    assert trials[0]["selection_status"] is None
+    assert aggregate_trials(trials).iloc[0]["cancellations"] == 0
+
+
+def test_a_late_update_is_never_credited_to_the_next_trial():
+    # Trial 1's choice is settled during trial 2, whose own choice is never settled in the log.
+    records = [*quick_trial(0, 1, from_full_menu=True, settled=11.5), *quick_trial(10, 2, from_full_menu=False, settled=14)[:-1]]
+    first, second = process(records)[0]
+    assert first["from_full_menu"] is True
+    assert (second["from_full_menu"], second["compatible"], second["selection_status"]) == (None, None, None)
