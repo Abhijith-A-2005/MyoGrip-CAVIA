@@ -347,3 +347,219 @@ def test_statistics_handles_all_tied_repeated_measures_without_nan():
     entry = result["primary_metrics"]["commands_mean"]
     assert entry["status"] == "not_testable_no_within_subject_variation"
     assert entry["friedman"] is None
+
+# ---- metric fixes: each case has a hand-checked answer ----------------------
+
+def run_trial(t0, number, *, items=("LATERAL", "POWER"), grip="LATERAL", target="LATERAL", notes="", **who):
+    """Menu at t0 + 2 s, one confirming gesture at t0 + 4 s."""
+    menu_record = menu(t0 + 2, number, list(items))
+    menu_record.update(who, trial=number)
+    return [
+        rec(t0, "trial_start", {"trial": number, "target_grip": target, "practice": False}, trial=number, **who),
+        rec(t0 + 1, "vision", {"state": "LOCKED"}, trial=number, **who),
+        menu_record,
+        rec(t0 + 4, "key_down", {"key": "a"}, trial=number, **who),
+        rec(t0 + 4, "confirmed", {"menu_id": number, "grip": grip}, trial=number, **who),
+        rec(t0 + 8, "trial_end", {"trial": number, "grasp_success": True, "notes": notes}, trial=None, **who),
+    ]
+
+
+def write_log(folder, records, name="session"):
+    folder.mkdir(exist_ok=True)
+    rows = [{k: v for k, v in row.items() if not k.startswith("_")} for row in records]
+    (folder / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return folder
+
+
+def test_each_trial_keeps_its_own_participant_and_condition_within_one_log():
+    records = [
+        *run_trial(0, 1, user="P01", condition="C2_STATIC"),
+        *run_trial(20, 2, user="P01", condition="C3_ADAPTIVE"),
+        rec(30, "session_start", {"participant": "P02", "condition": "C2_STATIC"}, trial=None, user="P02", condition="C2_STATIC"),
+        *run_trial(40, 3, user="P02", condition="C2_STATIC"),
+    ]
+    trials, _ = process(records)
+    assert [(r["participant"], r["condition"]) for r in trials] == [
+        ("P01", "C2_STATIC"), ("P01", "C3_ADAPTIVE"), ("P02", "C2_STATIC")]
+
+
+def test_each_rest_window_keeps_its_own_participant_and_condition():
+    records = [
+        rec(0, "rest_start", {"rest": 1}, trial=None, user="P01", condition="C1_MANUAL"),
+        rec(60, "rest_end", {"rest": 1, "duration_s": 60}, trial=None, user="P01", condition="C1_MANUAL"),
+        rec(70, "session_start", {"participant": "P02", "condition": "C2_STATIC"}, trial=None, user="P02", condition="C2_STATIC"),
+    ]
+    _, rests = process(records)
+    assert (rests[0]["participant"], rests[0]["condition"]) == ("P01", "C1_MANUAL")
+
+
+def device_trial(gestures, *, grip, items=("LATERAL", "PINCH", "POWER")):
+    return [
+        rec(0, "trial_start", {"trial": 1, "target_grip": "POWER", "practice": False}),
+        menu(2, 1, list(items)),
+        *[rec(3 + i, "emg", {"event": g, "source": "device"}) for i, g in enumerate(gestures)],
+        rec(3 + len(gestures), "confirmed", {"menu_id": 1, "grip": grip}),
+        rec(20, "trial_end", {"trial": 1, "grasp_success": True}, trial=None),
+    ]
+
+
+def test_board_gestures_count_as_commands():
+    row = process(device_trial(["SF", "SF", "LF"], grip="POWER"))[0][0]
+    assert (row["commands"], row["nav_commands"], row["confirm_commands"]) == (3, 2, 1)
+
+
+def test_rejected_board_gestures_are_not_commands():
+    row = process(device_trial(["INVALID", "LF"], grip="LATERAL"))[0][0]
+    assert row["commands"] == 1
+
+
+def test_board_navigation_back_to_the_top_is_not_first_option_acceptance():
+    row = process(device_trial(["SF", "SE", "LF"], grip="LATERAL"))[0][0]
+    assert row["first_option_accepted"] is False
+
+
+def test_confirmed_menu_comes_from_the_controller_that_confirmed_it():
+    # The idle keyboard controller logs its own menus, numbered from another database.
+    records = [
+        rec(0, "trial_start", {"trial": 1, "target_grip": "PINCH", "practice": False, "controller": "firmware"}),
+        menu(2, 5, ["POWER"], controller="keyboard"),
+        menu(3, 5, ["PINCH", "LATERAL"], controller="firmware"),
+        rec(4, "emg", {"event": "LF", "source": "device", "controller": "firmware"}),
+        rec(4, "confirmed", {"menu_id": 5, "grip": "PINCH", "controller": "firmware"}),
+        rec(9, "trial_end", {"trial": 1, "controller": "firmware"}, trial=None),
+    ]
+    row = process(records)[0][0]
+    assert row["menu_len"] == 2
+    assert row["selection_time_s"] == pytest.approx(1.0)
+    assert row["first_option_accepted"] is True
+
+
+def test_revoked_selection_reports_its_last_status():
+    records = device_trial(["LF"], grip="LATERAL")
+    records[-2]["data"]["interaction_id"] = "i1"
+    for ts, status in ((6, "accepted"), (7, "cancelled")):
+        records.insert(-1, rec(ts, "preference_update", {"selection": {
+            "interaction_id": "i1", "grip": "LATERAL", "from_full_menu": 0, "compatible": 1, "status": status}}))
+    assert process(records)[0][0]["selection_status"] == "cancelled"
+
+
+def test_menu_already_on_screen_starts_the_clock_at_trial_start():
+    records = [
+        rec(0, "vision", {"state": "LOCKED"}, trial=None),
+        menu(1, 1, ["LATERAL", "POWER"]),
+        rec(5, "trial_start", {"trial": 1, "target_grip": "LATERAL", "practice": False}),
+        rec(8, "key_down", {"key": "a"}),
+        rec(8, "confirmed", {"menu_id": 1, "grip": "LATERAL"}),
+        rec(9, "trial_end", {"trial": 1}, trial=None),
+    ]
+    row = process(records)[0][0]
+    assert row["status"] == "valid"
+    assert row["commands"] == 1
+    assert row["selection_time_s"] == pytest.approx(3.0)
+    assert row["t_lock_s"] == 0.0
+
+
+@pytest.mark.parametrize("cleared_by", ["menu_cleared", "vision_resumed"])
+def test_menu_cleared_before_the_trial_does_not_carry_over(cleared_by):
+    records = [
+        menu(1, 1, ["LATERAL"]),
+        rec(2, cleared_by, {}, trial=None),
+        rec(5, "trial_start", {"trial": 1, "practice": False}),
+        rec(9, "trial_end", {"trial": 1}, trial=None),
+    ]
+    assert process(records)[0][0]["status"] == "no_lock"
+
+
+def test_target_missing_from_the_menu_counts_as_not_first():
+    records = run_trial(0, 1)
+    for number in (2, 3, 4):
+        records += run_trial(20 * number, number, items=("POWER", "PINCH"), grip="POWER")
+    frame = aggregate_trials(process(records)[0])
+    assert frame.iloc[0]["target_in_first_option_rate"] == pytest.approx(0.25)
+
+
+def test_free_trials_do_not_count_towards_target_first_rate():
+    records = run_trial(0, 1) + run_trial(20, 2, target=None)
+    frame = aggregate_trials(process(records)[0])
+    assert frame.iloc[0]["target_in_first_option_rate"] == 1.0
+
+
+def rest_window(t0, number, gestures, *, armed=True, controller="firmware"):
+    flags = {"rest": number, "controller": controller, "emg_armed": armed}
+    return [
+        rec(t0, "rest_start", flags, trial=None, rest=number),
+        *[rec(t0 + 5 + i, "emg", {"event": "SF", "source": "device", "controller": controller}, trial=None, rest=number)
+          for i in range(gestures)],
+        rec(t0 + 60, "rest_end", {**flags, "duration_s": 60.0}, trial=None, rest=None),
+    ]
+
+
+def test_quiet_rest_on_an_armed_board_is_zero_false_activations():
+    _, rests = process(rest_window(0, 1, 0))
+    assert rests[0]["false_activations_per_min"] == 0.0
+
+
+def test_quiet_rest_on_an_unarmed_board_is_not_a_measurement():
+    _, rests = process(rest_window(0, 1, 0, armed=False))
+    assert rests[0]["false_activations_per_min"] is None
+
+
+def test_rest_window_is_not_measured_when_the_board_drops_out():
+    records = rest_window(0, 1, 2)
+    records.insert(3, rec(20, "controller_changed", {"selected": "keyboard", "controller": "keyboard"}, trial=None, rest=1))
+    _, rests = process(records)
+    assert rests[0]["false_activations_per_min"] is None
+
+
+def test_false_activation_rate_reaches_the_summary_and_dashboard_results(tmp_path):
+    records = run_trial(0, 1) + rest_window(100, 1, 0) + rest_window(200, 2, 3)
+    out = tmp_path / "out"
+    run_pipeline(write_log(tmp_path / "in", records), out)
+    summary = pd.read_csv(out / "participant_condition.csv")
+    assert summary.iloc[0]["false_activations_per_min"] == pytest.approx(1.5)
+    results = json.loads((out / "results.json").read_text(encoding="utf-8"))
+    metric = results["conditions"]["C3_ADAPTIVE"]["metrics"]["false_activations_per_min"]
+    assert metric["mean"] == pytest.approx(1.5)
+
+
+def test_condition_order_uses_real_time_because_ts_resets_on_reboot():
+    first = run_trial(90000, 1, condition="C1_MANUAL", session="day1")
+    second = run_trial(100, 1, condition="C2_STATIC", session="day2")
+    for record in first:
+        record["wall"] = 1_000_000 + record["ts"]
+    for record in second:
+        record["wall"] = 2_000_000 + record["ts"]
+    trials, _ = process(first + second)
+    assert {r["condition"]: r["order_position"] for r in trials} == {"C1_MANUAL": 1, "C2_STATIC": 2}
+
+
+def test_abort_written_in_the_trial_notes_excludes_the_trial():
+    row = process(run_trial(0, 1, notes="Aborted, participant dropped the mug"))[0][0]
+    assert row["status"] == "aborted"
+    assert row["analysis_eligible"] is False
+
+
+def write_questionnaire(path, participant):
+    from cavia.eval.questionnaires import CONFIDENCE_ITEMS, CONTROL_ITEMS, SUS_ITEMS, TLX_ITEMS
+    row = {"participant": participant, "condition": "c3_adaptive"}
+    row |= dict.fromkeys(TLX_ITEMS, 50) | dict.fromkeys(SUS_ITEMS, 4) | dict.fromkeys(CONTROL_ITEMS + CONFIDENCE_ITEMS, 6)
+    pd.DataFrame([row]).to_csv(path, index=False)
+    return path
+
+
+def test_questionnaire_ids_match_logs_regardless_of_case(tmp_path):
+    answers = write_questionnaire(tmp_path / "q.csv", "p01")
+    run_pipeline(write_log(tmp_path / "in", run_trial(0, 1)), tmp_path / "out", answers)
+    summary = pd.read_csv(tmp_path / "out" / "participant_condition.csv")
+    assert summary.iloc[0]["control_score"] == 6
+
+
+def test_questionnaire_without_matching_trials_is_reported(tmp_path):
+    answers = write_questionnaire(tmp_path / "q.csv", "P09")
+    result = run_pipeline(write_log(tmp_path / "in", run_trial(0, 1)), tmp_path / "out", answers)
+    assert any("P09/C3_ADAPTIVE" in issue for issue in result["quality"]["questionnaire_issues"])
+
+
+def test_lock_from_before_home_does_not_give_the_next_trial_a_zero_lock_time():
+    records = run_trial(0, 1) + [rec(9, "vision_resumed", {}, trial=None)] + run_trial(20, 2)
+    assert process(records)[0][1]["t_lock_s"] == pytest.approx(1.0)

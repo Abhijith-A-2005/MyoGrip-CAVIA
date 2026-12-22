@@ -64,8 +64,8 @@ def load_and_score_questionnaires(path: str | Path) -> tuple[pd.DataFrame, list[
     missing = [key for key in KEYS if key not in frame.columns]
     if missing:
         raise ValueError("Questionnaire CSV missing required columns: " + ", ".join(missing))
-    frame["participant"] = frame["participant"].astype(str).str.strip()
-    frame["condition"] = frame["condition"].astype(str).str.strip()
+    frame["participant"] = frame["participant"].astype(str).str.strip().str.upper()
+    frame["condition"] = frame["condition"].astype(str).str.strip().str.upper()
     scored_rows = [score_questionnaire_row(row) for row in frame.to_dict(orient="records")]
     if scored_rows:
         scored = pd.DataFrame(scored_rows)

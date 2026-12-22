@@ -7,6 +7,9 @@ from typing import Any
 
 CONDITIONS = ["C1_MANUAL", "C2_STATIC", "C3_ADAPTIVE"]
 GESTURE_KEYS = {"w", "s", "a", "d", "e"}
+EVENT_KEYS = {"SE": "w", "SF": "s", "LF": "a", "LE": "d", "HE": "e"}   # same gestures, logged by the board
+MENU_REMOVED = {"menu_cleared", "vision_resumed"}
+ABORTED = re.compile(r"\babort(?:ed)?\b", re.I)
 TECHNICAL_FAULT = re.compile(r"\b(technical fault|camera dropout|camera failure|crash|system failure|runtime failure|device fault)\b", re.I)
 
 
@@ -41,6 +44,29 @@ def _selection_payload(record: dict[str, Any]) -> dict[str, Any]:
     return selection if isinstance(selection, dict) else data
 
 
+def _gesture_key(record: dict[str, Any]) -> str | None:
+    """Gesture as its key, from the keyboard (`key_down`) or the board (`emg`); None for anything else."""
+    data = _data(record)
+    if record.get("type") == "key_down":
+        key = str(data.get("key", "")).lower()
+        return key if key in GESTURE_KEYS else None
+    if record.get("type") == "emg":
+        return EVENT_KEYS.get(str(data.get("event", "")).upper())
+    return None
+
+
+def _had_menu(menus: list[tuple], ts: float, controller: Any) -> bool:
+    return any(menu_ts <= ts and menu_controller == controller for menu_ts, _, menu_controller in menus)
+
+
+def _identity(record: dict[str, Any], started: dict[str, Any], meta: dict[str, Any]) -> tuple[str, str]:
+    """Participant and condition in force at `record`: the last session_start, else the record itself."""
+    participant = started.get("participant") or record.get("user") or meta.get("participant") or "unknown"
+    condition = started.get("condition") or record.get("condition") or meta.get("condition") or "UNKNOWN"
+    participant = str(participant).strip()
+    return participant if participant == "unknown" else participant.upper(), str(condition).strip()
+
+
 def _is_aborted(records: list[dict[str, Any]]) -> bool:
     for record in records:
         data = _data(record)
@@ -50,7 +76,7 @@ def _is_aborted(records: list[dict[str, Any]]) -> bool:
                 return True
         if record.get("type") in {"trial_abort", "aborted"}:
             return True
-        if record.get("type") == "trial_end" and data.get("aborted") is True:
+        if record.get("type") == "trial_end" and (data.get("aborted") is True or ABORTED.search(str(data.get("notes") or ""))):
             return True
     return False
 
@@ -66,6 +92,11 @@ def _has_technical_fault(records: list[dict[str, Any]]) -> tuple[bool, str]:
         if end_notes and TECHNICAL_FAULT.search(str(end_notes)):
             reasons.append(str(end_notes).strip()[:200])
     return bool(reasons), "; ".join(dict.fromkeys(reasons))
+
+
+def _wall(record: dict[str, Any]) -> float:
+    wall = record.get("wall")
+    return float(wall) if isinstance(wall, (int, float)) else record["ts"]
 
 
 def _as_bool(value: Any) -> bool | None:
@@ -91,15 +122,16 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
         session = str(record.get("session") or record.get("_source_file") or "unknown")
         by_session[session].append(record)
     trials: list[dict[str, Any]] = []
+    started_at: list[float] = []   # wall time of each trial, for the condition order
     rests: list[dict[str, Any]] = []
 
     for session, session_records in by_session.items():
         session_records.sort(key=lambda r: (r["ts"], r.get("_line", 0)))
         meta = metadata.get(session, {})
-        participant = str(meta.get("participant") or "unknown")
-        condition = str(meta.get("condition") or "UNKNOWN")
+        started: dict[str, Any] = {}               # data of the latest session_start
+        on_screen: dict[Any, dict[str, Any]] = {}  # controller -> its menu that is still showing
+        vision_locked = False
         active: dict[str, Any] | None = None
-        completed: list[dict[str, Any]] = []
 
         def finish_trial(end_record: dict[str, Any] | None, forced_aborted: bool = False) -> None:
             nonlocal active
@@ -108,62 +140,60 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             tr_records = active["records"]
             start_record = active["start"]
             start_data = _data(start_record)
+            participant, condition = active["identity"]
             end_data = _data(end_record) if end_record else {}
             t_start = start_record["ts"]
             t_end = end_record["ts"] if end_record else None
             end_ts = float(t_end) if t_end is not None else None
             in_trial = [r for r in tr_records if r["ts"] >= t_start and (end_ts is None or r["ts"] <= end_ts)]
-            menus = []
+            # A menu already showing at Start trial counts from the start of the trial.
+            menus = [(t_start, _menu_payload(r), _data(r).get("controller")) for r in active["on_screen"]]
             confirmations = []
             for r in in_trial:
                 if r.get("type") == "menu":
-                    payload = _menu_payload(r)
-                    menus.append((r, payload))
+                    menus.append((r["ts"], _menu_payload(r), _data(r).get("controller")))
                 elif r.get("type") == "confirmed":
                     confirmations.append(r)
-            first_menu = next(((r, p) for r, p in menus if r["ts"] >= t_start), None)
-            first_confirm = next((r for r in confirmations if first_menu and r["ts"] >= first_menu[0]["ts"]), None)
+            confirmations = [r for r in confirmations
+                             if _had_menu(menus, r["ts"], _data(r).get("controller"))]
+            first_confirm = confirmations[0] if confirmations else None
+            if first_confirm is not None:
+                # Both controllers log menus, with separate numbering; keep the one that confirmed.
+                controller = _data(first_confirm).get("controller")
+                menus = [m for m in menus if m[2] == controller]
+            first_menu = menus[0] if menus else None
             locked = next((r for r in in_trial if r.get("type") == "vision" and str(_data(r).get("state", "")).upper() == "LOCKED" and r["ts"] >= t_start), None)
 
             if forced_aborted or _is_aborted(in_trial) or end_record is None:
                 status = "aborted"
             elif first_confirm is not None and first_menu is not None:
                 status = "valid"
-            elif locked is None:
+            elif locked is None and first_menu is None:
                 status = "no_lock"
             else:
                 status = "no_confirm"
 
-            t_menu = first_menu[0]["ts"] if first_menu else None
+            t_menu = first_menu[0] if first_menu else None
             t_confirm = first_confirm["ts"] if first_confirm else None
             selection_time = max(0.0, t_confirm - t_menu) if t_menu is not None and t_confirm is not None else None
             task_time = max(0.0, end_ts - t_start) if end_ts is not None else None
-            lock_time = max(0.0, locked["ts"] - t_start) if locked else None
+            lock_time = 0.0 if active["locked"] else max(0.0, locked["ts"] - t_start) if locked else None
 
             confirm_data = _data(first_confirm) if first_confirm else {}
             first_menu_id = confirm_data.get("menu_id")
             confirmed_menu = None
             if first_confirm:
-                for menu_record, payload in menus:
-                    if _menu_id(payload) == first_menu_id:
-                        confirmed_menu = (menu_record, payload)
-                        break
-            menu_payload = confirmed_menu[1] if confirmed_menu else {}
+                confirmed_menu = next((payload for _, payload, _ in menus if _menu_id(payload) == first_menu_id), None)
+            menu_payload = confirmed_menu or {}
             items = menu_payload.get("items") if isinstance(menu_payload.get("items"), list) else []
             items = [str(x).upper() for x in items]
             policy = menu_payload.get("policy")
             confidence = menu_payload.get("confidence") if isinstance(menu_payload.get("confidence"), dict) else {}
             context = menu_payload.get("context") if isinstance(menu_payload.get("context"), dict) else {}
 
-            keydowns = []
+            keys = []
             if t_menu is not None and t_confirm is not None:
-                keydowns = [
-                    r for r in in_trial
-                    if r.get("type") == "key_down"
-                    and t_menu < r["ts"] <= t_confirm
-                    and str(_data(r).get("key", "")).lower() in GESTURE_KEYS
-                ]
-            keys = [str(_data(r).get("key", "")).lower() for r in keydowns]
+                keys = [key for r in in_trial if t_menu < r["ts"] <= t_confirm and (key := _gesture_key(r))]
             commands = len(keys) if status == "valid" else None
             nav_commands = sum(k in {"w", "s"} for k in keys) if status == "valid" else None
             full_opens = sum(k == "d" for k in keys) if status == "valid" else None
@@ -173,7 +203,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             target = start_data.get("target_grip")
             target = str(target).upper() if target not in (None, "") else None
             first_grip = str(confirm_data.get("grip")).upper() if confirm_data.get("grip") not in (None, "") else None
-            all_confirms = [r for r in confirmations if first_menu and r["ts"] >= first_menu[0]["ts"]]
+            all_confirms = confirmations
             final_data = _data(all_confirms[-1]) if all_confirms else {}
             final_grip = str(final_data.get("grip")).upper() if final_data.get("grip") not in (None, "") else first_grip
             used_back_to_reselect = False
@@ -181,8 +211,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 first_confirmation_ts = all_confirms[0]["ts"]
                 next_confirmation_ts = all_confirms[1]["ts"]
                 used_back_to_reselect = any(
-                    r.get("type") == "key_down"
-                    and str(_data(r).get("key", "")).lower() == "e"
+                    _gesture_key(r) == "e"
                     and first_confirmation_ts < r["ts"] < next_confirmation_ts
                     for r in in_trial
                 )
@@ -196,6 +225,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 if status == "valid" and first_grip is not None and items else None
             )
             target_in_menu = target in items if target is not None and confirmed_menu else None
+            target_first = items[0] == target if target_in_menu is not None and items else None
             target_rank = items.index(target) + 1 if target is not None and target in items and confirmed_menu else None
 
             selection_updates = []
@@ -205,9 +235,10 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             matching_update = None
             if selection_updates:
                 # Prefer an update whose interaction ID matches the first confirmation; otherwise match grip.
+                # The last one wins: an accepted selection can still be cancelled.
                 interaction_id = confirm_data.get("interaction_id")
                 matching_update = next(
-                    (s for r, s in selection_updates if interaction_id and _data(r).get("interaction_id") == interaction_id),
+                    (s for _, s in reversed(selection_updates) if interaction_id and s.get("interaction_id") == interaction_id),
                     None,
                 )
                 if matching_update is None:
@@ -235,7 +266,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 "commands": commands, "nav_commands": nav_commands, "full_opens": full_opens, "backs": backs,
                 "confirm_commands": confirms, "policy": policy, "menu_len": len(items) if confirmed_menu else None,
                 "confidence_vision": confidence.get("vision"), "region_evidence_n": menu_payload.get("region_evidence_n", confidence.get("evidence_n")),
-                "target_in_menu": target_in_menu, "target_rank": target_rank,
+                "target_in_menu": target_in_menu, "target_rank": target_rank, "target_first": target_first,
                 "confirmed_grip": first_grip, "final_grip": final_grip,
                 "incorrect": incorrect, "corrected": bool(corrected),
                 "first_option_accepted": first_option_accepted, "from_full_menu": from_full_menu,
@@ -245,32 +276,46 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 "emg_source": None,
             }
             trials.append(row)
+            started_at.append(_wall(start_record))
             active = None
 
         for record in session_records:
             kind = record.get("type")
             data = _data(record)
+            if kind == "session_start":
+                started = data
             if kind == "trial_start":
                 if active is not None:
                     finish_trial(None, forced_aborted=True)
-                active = {"start": record, "records": [record]}
+                active = {"start": record, "records": [record], "identity": _identity(record, started, meta),
+                          "on_screen": list(on_screen.values()), "locked": vision_locked}
             elif active is not None:
                 active["records"].append(record)
                 if kind == "trial_end":
                     finish_trial(record)
-            # record rest windows separately; pair start/end by rest number
+            if kind == "menu":
+                on_screen[data.get("controller")] = record
+            elif kind in MENU_REMOVED:
+                on_screen.pop(data.get("controller"), None)
+                if kind == "vision_resumed":
+                    vision_locked = False   # detection starts over at HOME
+            elif kind == "vision":
+                vision_locked = str(data.get("state", "")).upper() == "LOCKED"
         if active is not None:
             finish_trial(None, forced_aborted=True)
 
         # Rest-window parsing: source logs remain untouched.
         active_rests: dict[str, dict[str, Any]] = {}
+        started = {}
         for record in session_records:
             kind = record.get("type")
             data = _data(record)
             rest_id = data.get("rest", record.get("rest"))
+            if kind == "session_start":
+                started = data
             if kind == "rest_start":
                 key = str(rest_id if rest_id is not None else f"start-{record['ts']}")
-                active_rests[key] = {"start": record, "records": [record]}
+                active_rests[key] = {"start": record, "records": [record], "identity": _identity(record, started, meta)}
             elif active_rests:
                 for item in active_rests.values():
                     if record["ts"] >= item["start"]["ts"]:
@@ -286,17 +331,17 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                     duration = data.get("duration_s")
                     if not isinstance(duration, (int, float)) or duration <= 0:
                         duration = record["ts"] - start["ts"]
-                    rest_records = item["records"] + [record]
+                    participant, condition = item["identity"]
+                    rest_records = item["records"]
                     device_gestures = [
                         r for r in rest_records
-                        if r.get("type") in {"emg", "key_down"}
-                        and (_data(r).get("source") == "device" or r.get("emg_source") == "device")
-                        and (_data(r).get("event") in {"SF", "SE", "LF", "LE", "HE"} or str(_data(r).get("key", "")).lower() in GESTURE_KEYS)
+                        if _gesture_key(r) is not None
+                        and (_data(r).get("source") in {"device", "both"} or r.get("emg_source") == "device")
                     ]
-                    source_verified = any(
-                        _data(r).get("source") == "device" or r.get("emg_source") == "device"
-                        for r in rest_records
-                    )
+                    # Zero gestures is a result only if the board could have detected one throughout.
+                    armed = _data(start).get("emg_armed") is True and data.get("emg_armed") is True
+                    dropped_out = any(r.get("type") == "controller_changed" for r in rest_records)
+                    source_verified = not dropped_out and (armed or bool(device_gestures))
                     rests.append({
                         "session": session, "participant": participant, "condition": condition,
                         "rest": rest_id, "duration_s": float(duration),
@@ -306,18 +351,16 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                     })
         # Unclosed rest windows are quality-report entries, not false activation measurements.
         for key, item in active_rests.items():
+            participant, condition = item["identity"]
             rests.append({"session": session, "participant": participant, "condition": condition,
                           "rest": key, "duration_s": None, "device_gestures": None,
                           "false_activations_per_min": None, "source_verified_device": False, "incomplete": True})
 
-    # Assign condition order per participant based on first occurrence in the session logs.
+    # Condition order per participant by first trial. `ts` restarts with the laptop, so use `wall`.
     order_keys = {}
-    for row in trials:
+    for row, wall in zip(trials, started_at):
         key = (row["participant"], row["condition"])
-        prior = order_keys.get(key)
-        session_order = min((r["ts"] for r in records if str(r.get("session") or r.get("_source_file") or "unknown") == row["session"]), default=0)
-        if prior is None or session_order < prior:
-            order_keys[key] = session_order
+        order_keys[key] = min(wall, order_keys.get(key, wall))
     for participant in sorted({r["participant"] for r in trials}):
         ordered = sorted(((ts, cond) for (p, cond), ts in order_keys.items() if p == participant), key=lambda x: x[0])
         positions = {cond: i + 1 for i, (_, cond) in enumerate(ordered)}

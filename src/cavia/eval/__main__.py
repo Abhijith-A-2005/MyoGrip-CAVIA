@@ -152,7 +152,7 @@ def _write_descriptives(trials: pd.DataFrame, aggregate: pd.DataFrame, out: Path
             ("incorrect_rate", "trials", "incorrect", "trial_rate"),
             ("corrected_rate", "trials", "corrected", "trial_rate"),
             ("first_option_acceptance_rate", "trials", "first_option_accepted", "trial_rate"),
-            ("target_in_first_option_rate", "trials", "target_rank", "rank_one_rate"),
+            ("target_in_first_option_rate", "trials", "target_first", "trial_rate"),
         ],
         "Menu and grasp": [
             ("full_menu_rate", "trials", "from_full_menu", "trial_rate"),
@@ -179,10 +179,7 @@ def _write_descriptives(trials: pd.DataFrame, aggregate: pd.DataFrame, out: Path
                 vals = []
                 if not subset.empty and source_metric in subset:
                     for value in subset[source_metric]:
-                        if value_type == "rank_one_rate":
-                            if isinstance(value, (int, float, np.integer, np.floating)) and not pd.isna(value):
-                                vals.append(1.0 if float(value) == 1 else 0.0)
-                        elif value_type == "incompatible_rate":
+                        if value_type == "incompatible_rate":
                             if isinstance(value, (bool, np.bool_)):
                                 vals.append(0.0 if bool(value) else 1.0)
                         elif value_type == "trial_rate":
@@ -226,7 +223,7 @@ def _write_results_json(aggregate: pd.DataFrame, trials: pd.DataFrame, stats: di
         "task_time_s": "task_time_s_mean", "t_lock_s": "t_lock_s_mean",
         "incorrect_rate": "incorrect_rate", "first_option_acceptance_rate": "first_option_acceptance_rate",
         "grasp_success_rate": "grasp_success_rate", "full_menu_rate": "full_menu_rate",
-        "override_rate": "override_rate", "raw_tlx": "raw_tlx", "sus_score": "sus_score",
+        "override_rate": "override_rate", "false_activations_per_min": "false_activations_per_min", "raw_tlx": "raw_tlx", "sus_score": "sus_score",
         "control_score": "control_score", "confidence_score": "confidence_score",
     }
     for condition in CONDITIONS:
@@ -279,7 +276,7 @@ def run(input_path: str | Path, out_dir: str | Path, questionnaires_path: str | 
             "session", "participant", "condition", "order_position", "trial", "task_id", "object", "region",
             "target_grip", "practice", "status", "t_lock_s", "selection_time_s", "task_time_s", "commands",
             "nav_commands", "full_opens", "backs", "confirm_commands", "policy", "menu_len", "confidence_vision",
-            "region_evidence_n", "target_in_menu", "target_rank", "confirmed_grip", "final_grip", "incorrect",
+            "region_evidence_n", "target_in_menu", "target_rank", "target_first", "confirmed_grip", "final_grip", "incorrect",
             "corrected", "first_option_accepted", "from_full_menu", "override", "compatible", "selection_status",
             "grasp_success", "technical_fault", "technical_fault_reason", "analysis_eligible", "selection_time_flag",
             "emg_source",
@@ -291,7 +288,11 @@ def run(input_path: str | Path, out_dir: str | Path, questionnaires_path: str | 
                                            "false_activations_per_min", "source_verified_device", "incomplete"])
     rest_frame.to_csv(out / "rest_windows.csv", index=False)
 
-    aggregate = aggregate_trials(trials, scored_q if not scored_q.empty else None)
+    aggregate = aggregate_trials(trials, scored_q if not scored_q.empty else None, rests)
+    analysed = set(zip(aggregate["participant"], aggregate["condition"])) if not aggregate.empty else set()
+    questionnaire_issues += [f"No trials for questionnaire row {p}/{c}"
+                             for p, c in zip(scored_q.get("participant", []), scored_q.get("condition", []))
+                             if (p, c) not in analysed]
     if aggregate.empty:
         aggregate = pd.DataFrame(columns=[
             "participant", "condition", "condition_label", "order_position", "trials_total", "valid_trials",
@@ -301,7 +302,7 @@ def run(input_path: str | Path, out_dir: str | Path, questionnaires_path: str | 
             "task_time_s_mean", "task_time_s_median", "t_lock_s_mean", "t_lock_s_median",
             "menu_len_mean", "menu_len_median", "incorrect_rate", "corrected_rate",
             "first_option_acceptance_rate", "target_in_first_option_rate", "full_menu_rate", "override_rate",
-            "incompatible_choice_rate", "grasp_success_rate", "cancellations", "target_suggestion_hit_rate",
+            "incompatible_choice_rate", "grasp_success_rate", "cancellations", "target_suggestion_hit_rate", "false_activations_per_min",
         ])
     aggregate.to_csv(out / "participant_condition.csv", index=False)
     _write_descriptives(trial_frame, aggregate, out)

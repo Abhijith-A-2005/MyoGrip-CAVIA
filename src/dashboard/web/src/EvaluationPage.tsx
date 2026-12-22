@@ -30,7 +30,7 @@ const METRIC_KEYS: Record<string, string> = {
   "Incorrect selections": "incorrect_rate",
   "First-option acceptance": "first_option_acceptance_rate",
   "Grasp success": "grasp_success_rate",
-  "False activations": "false_activation_rate",
+  "False activations": "false_activations_per_min",
   Workload: "raw_tlx",
   "Perceived control": "control_score",
   Confidence: "confidence_score",
@@ -47,7 +47,6 @@ function formatMetric(
     "Incorrect selections",
     "First-option acceptance",
     "Grasp success",
-    "False activations",
   ];
 
   const value = percentageMetrics.includes(name)
@@ -65,7 +64,7 @@ const METRICS = [
   { name: "Incorrect selections", how: "Confirmed grip differs from the task" },
   { name: "First-option acceptance", how: "Top item confirmed with no navigation" },
   { name: "Grasp success", how: "Marked by the experimenter per trial" },
-  { name: "False activations", how: "Gestures during instructed rest" },
+  { name: "False activations", how: "Gestures per minute of instructed rest" },
 ];
 
 const QUESTIONNAIRES = [
