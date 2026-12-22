@@ -117,6 +117,23 @@ def test_ble_session_uses_common_state_and_drops_old_commands_and_callbacks():
     assert not link.drain()
 
 
+def test_slow_write_coalesces_heartbeats_but_preserves_press_and_release():
+    clock = Clock()
+    link = BleDeviceLink(clock=clock)
+    link._opened()
+    link._accept(home())
+    link._accept(home(samples=125))
+    for sequence, mask in enumerate([0, 0, 2, 2, 0, 0], start=1):
+        link.send(f"K 7 1 {sequence} {mask}")
+        clock.now += 0.01
+    assert [link._next_command() for _ in range(4)] == [
+        b"K 7 1 1 0\n", b"K 7 1 3 2\n", b"K 7 1 5 0\n", None]
+    link.send("K 7 1 7 0")
+    link.send("K 7 2 1 0")
+    assert link._next_command() == b"K 7 1 7 0\n"
+    assert link._next_command() == b"K 7 2 1 0\n"
+
+
 def test_dashboard_round_trip_with_fragmented_notifications():
     clock, hub = Clock(), Hub()
     link = BleDeviceLink(clock=clock)

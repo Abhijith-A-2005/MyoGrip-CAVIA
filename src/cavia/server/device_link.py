@@ -224,9 +224,12 @@ class DeviceLink:
                 raise ValueError("Command targets an old board boot")
             item = (self.epoch, self.last["boot"], self.clock(), body + "\n")
             try:
-                self.commands.put_nowait(item)
+                self._enqueue(item)
             except queue.Full:
                 raise ValueError("Firmware command queue is full") from None
+
+    def _enqueue(self, item):
+        self.commands.put_nowait(item)
 
     def start(self):
         if self.thread is not None and self.thread.is_alive():

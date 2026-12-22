@@ -45,6 +45,22 @@ class BleDeviceLink(DeviceLink):
     def __init__(self, address="auto", **kwargs):
         super().__init__(address, **kwargs)
         self.address = address
+        self._last_queued = None
+
+    def _enqueue(self, item):
+        # Producers hold the link lock. If the FIFO still contains anything,
+        # its tail is the last enqueued command. Preserve every key transition.
+        epoch, boot, created, line = item
+        words = line.split()
+        if words[0] == "K" and self._last_queued and not self.commands.empty():
+            old_epoch, old_boot, old_time, old_line = self._last_queued
+            old = old_line.split()
+            if (old[0] == "K" and (epoch, boot) == (old_epoch, old_boot)
+                    and words[2] == old[2] and words[4] == old[4]
+                    and 0 <= created - old_time < 0.15):
+                return
+        super()._enqueue(item)
+        self._last_queued = item
 
     async def _discover(self, scanner):
         if self.address != "auto":
@@ -102,8 +118,15 @@ class BleDeviceLink(DeviceLink):
                     raise OSError("BLE telemetry stopped advancing")
                 command = self._next_command()
                 if command:
-                    await asyncio.wait_for(
-                        client.write_gatt_char(CAVIA_UUID, command, response=True), timeout=0.3)
+                    # A late acknowledgement of a released mask cannot start
+                    # motion. Allow a transient Windows GATT stall to recover.
+                    released = command.startswith(b"K ") and command.endswith(b" 0\n")
+                    try:
+                        await asyncio.wait_for(
+                            client.write_gatt_char(CAVIA_UUID, command, response=True),
+                            timeout=0.75 if released else 0.3)
+                    except TimeoutError:
+                        raise OSError("BLE command acknowledgement timed out") from None
                 else:
                     await asyncio.sleep(0.01)
             if not self.stop_event.is_set():

@@ -110,7 +110,10 @@ Backward counters are discarded; normal uint32 counter wrap is accepted.
 The worker retries failed connections every 0.5 seconds. Disconnect and board-boot
 changes clear queued commands. Every queued command also carries the connection
 epoch and board boot ID and expires after 250 ms. Old commands are dropped rather
-than retransmitted. Both transports use a 300 ms command write timeout.
+than retransmitted. Writes time out after 300 ms. For a released keyboard
+mask only, BLE allows up to 750 ms for the write response. Repeated queued
+heartbeats with the same mask and session are coalesced for up to 150 ms.
+The board's 400 ms lease and requirement for a fresh release still apply.
 BLE uses acknowledged writes and [fragmented notifications](interfaces.md#npg-lite-dashboard-transport).
 The board drops stale telemetry on congestion so acquisition can continue.
 The laptop reconnects after three seconds without advancing samples.
