@@ -51,6 +51,13 @@ The research question is:
 
 The shortcut never triggers movement by itself, and the full menu remains accessible.
 
+## NPG Lite connection
+
+Use `python -m cavia --device-ble --user 1` for a paired NPG Lite, or
+`python -m cavia --device-port COM14 --user 1` for USB. Omit both options for the
+keyboard simulator. See [firmware setup, first pairing and link checks](docs/device-link.md)
+and [dashboard calibration](docs/dashboard-shared-input.md).
+
 ## Repository layout
 
 ```text
