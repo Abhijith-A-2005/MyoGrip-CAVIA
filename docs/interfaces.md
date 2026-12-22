@@ -299,7 +299,8 @@ grip is confirmed (CAVIA Home or an unconfirmed menu, which it clears) with all 
 ID selects the preference profile. In `C1_MANUAL` detection is paused and a `FULL_MENU` proposal with no `items`
 is loaded at every Home; its context object is `unknown`. `C2_STATIC` always proposes `FULL_COMPATIBLE` in the
 default order. Only `C3_ADAPTIVE` selections teach the ranking. With the board, a new condition takes effect
-after the board has been Home (HE); until then `start_trial` is rejected. Rejected controls are logged as `control_rejected` and sent to the browser as a `notice`.
+after the board has been Home (HE); until then `start_trial` is rejected. It is also
+rejected while the hand is in a grip (closing, holding or opening). Rejected controls are logged as `control_rejected` and sent to the browser as a `notice`.
 
 Users are preference profiles. A participant ID is upper case: letters, digits, `-` and `_`, up to 24
 characters. `users` lists registered profiles (`add_user`, the startup user, and any user switched to with

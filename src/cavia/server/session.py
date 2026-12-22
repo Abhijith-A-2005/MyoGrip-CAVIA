@@ -39,6 +39,10 @@ class SessionState:
     rest_active: bool = False
 
 
+# A trial that starts inside a grip has no menu to choose from, so it could never be measured.
+HAND_BUSY = "Open the hand first: press E (hard extension) on its own, then start the trial"
+
+
 class Session:
     """Applies drawer controls, publishes the result and records it through `audit`."""
 

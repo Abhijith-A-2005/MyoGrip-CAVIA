@@ -24,7 +24,7 @@ from cavia.runtime.controller import LiveSimApp
 from keyboard_sim.fsm.machine import ACTUATION_STATES
 
 from .hub import Hub
-from .session import Session, participant_id
+from .session import HAND_BUSY, Session, participant_id
 from .vision_feed import VisionFeed
 
 log = logging.getLogger(__name__)
@@ -231,6 +231,8 @@ class DashboardRuntime:
                 self._store.add_user(user)
                 self.audit("user_added", user=user)
                 self._publish_users()
+            elif data.get("action") == "start_trial" and self.app.fsm.state in ACTUATION_STATES:
+                raise ValueError(HAND_BUSY)
             else:
                 self.session.control(data)
         except ValueError as err:

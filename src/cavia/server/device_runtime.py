@@ -15,7 +15,7 @@ from cavia.arbitration.engine import ArbitrationEngine
 from cavia.arbitration.preferences import PreferenceStore
 from cavia.core.contracts import Condition
 from .device_link import GRIPS, keyboard_line, menu_line, next_keyboard_session
-from .session import participant_id
+from .session import HAND_BUSY, participant_id
 
 log = logging.getLogger(__name__)
 MENU_STATES = {"HOME", "ADAPTIVE", "FULL"}
@@ -517,6 +517,9 @@ class DeviceDashboardRuntime:
                     self._publish_users()
                 elif action == "start_trial" and self._await_home:
                     raise ValueError("Go Home first (hard extension or E): the hand still shows the last condition's menu")
+                elif (action == "start_trial" and self.snapshot is not None
+                        and self.snapshot["state"] not in MENU_STATES):
+                    raise ValueError(HAND_BUSY)
                 else:
                     self.session.control(data)
         except ValueError as exc:

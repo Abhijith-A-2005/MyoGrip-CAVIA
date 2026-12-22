@@ -583,3 +583,18 @@ def test_manual_session_can_change_from_the_board_menu_after_a_grip(rt):
     rt.tick(0)
     lock(rt)
     assert len(rt.test.board.menus) == sent + 1
+
+
+def test_trial_cannot_start_while_the_board_is_in_a_grip(rt):
+    prepare_menu(rt)
+    confirm(rt)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert not rt.session.state.trial_active
+    assert "Open the hand first" in logged(rt, "control_rejected")[-1]["reason"]
+    rt.test.board.emit(state="FULL", menu_ready=1, active=-1, progress=0, gesture="HE",
+                       gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert rt.session.state.trial_active

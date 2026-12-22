@@ -411,3 +411,18 @@ def test_manual_session_can_change_from_the_menu_after_a_grip(rt):
     use(rt, "C2_STATIC")
     lock(rt)
     assert rt.test["hub"].last("fsm")["state"] == "ADAPTIVE"
+
+
+def test_trial_cannot_start_while_the_hand_is_in_a_grip(rt):
+    use(rt, "C1_MANUAL")
+    press(rt, "a", hold=0.3)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert not rt.session.state.trial_active and rt.session.state.trial == 0
+    rejected = [json.loads(line) for line in rt.test["log"].getvalue().splitlines() if '"control_rejected"' in line]
+    assert "Open the hand first" in rejected[-1]["data"]["reason"]
+    press(rt, "e")
+    step(rt, n=60)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert rt.session.state.trial_active and rt.session.state.trial == 1
