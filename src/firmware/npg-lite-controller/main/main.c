@@ -43,6 +43,8 @@
 #include "emg_gesture.h"
 #include "freertos/queue.h"
 #include <ctype.h>
+#include <string.h>
+#include "myogrip_servo_test.h"
 
 
 #define SAMPLING_RATE EMG_SAMPLE_RATE_HZ
@@ -64,7 +66,7 @@
 
 // #define SECONDARY_CH // To use adc channel 3-5, default is 0-2
 #ifdef SECONDARY_CH
-uint8_t channels[NUM_CHANNELS] = {3, 4, 5, 6};
+#error "A3 servo PWM and secondary ADC input both use GPIO3"
 #else
 uint8_t channels[NUM_CHANNELS] = {0, 1, 2, 6};
 #endif
@@ -141,16 +143,10 @@ static void emg_console_task(void *arg)
 
     char command = (char)tolower((unsigned char)input);
 
-    if (command != 'r' && command != 'f' &&
-        command != 'e' && command != 'h' &&
-        command != 'v' && command != 'x' && command != '?' &&
-        command != 'm') {
-      ESP_LOGW("MYOGRIP_CONSOLE",
-               "Unknown command; use r f e h v x ? m");
+    if (!strchr("rfehvx?mt", command) || command == 0) {
+      ESP_LOGI("MYOGRIP_CONSOLE", "Commands: r f e h v x ? m t");
       continue;
     }
-
-    // The acquisition task owns calibration and FSM state.
     mg_command_t request = {.code = command};
     if (xQueueSend(emg_command_queue, &request, 0) != pdPASS) {
       ESP_LOGW("MYOGRIP_CONSOLE", "Command queue full; command dropped");
@@ -353,6 +349,7 @@ static bool battery_check(int battery_reading) {
              (unsigned long)uxTaskGetStackHighWaterMark(NULL));
   }
   if (percent < 5) {
+    myogrip_servo_idle();
     // To Do: change to heartbeat
     set_pixel(5, RED, 10);
     ESP_LOGE("NPG-IDF", "Low Battery, stopping ADC and BLE. Charge before use");
@@ -513,6 +510,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
   mg_keyboard_t keyboard;
   mg_keyboard_init(&keyboard);
   uint32_t keyboard_owner = 0;  /* USB is zero. BLE sessions use their epoch. */
+  uint32_t servo_session = 0;  /* Accepted dashboard menu on this USB session. */
 
   adc_conv_task_handle = xTaskGetCurrentTaskHandle();
   emg_signal_reset();
@@ -540,10 +538,19 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
       }
       char command = request.code;
       if (command == 'K') {
+        uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000);
+        mg_keyboard_expire(&keyboard, now_ms);
+        bool was_connected = keyboard.connected;
+        uint32_t old_session = keyboard.session;
         bool accepted = request.boot == myogrip_boot &&
             mg_keyboard_receive(&keyboard, request.session, request.sequence,
                                 request.key_mask,
-                                (uint64_t)(esp_timer_get_time() / 1000));
+                                now_ms);
+        if (accepted && (!was_connected || old_session != keyboard.session)) {
+          myogrip_servo_idle();  /* Also interrupts a running monitor test. */
+          if (servo_session) myogrip_live_gap(&live);
+          servo_session = 0;
+        }
         if (accepted) keyboard_owner = request.ble_epoch;
         MG_LOG(I, "MYOGRIP_FSM",
                  "MGKEYACK {\"boot\":%lu,\"session\":%lu,"
@@ -555,6 +562,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
         bool accepted = !recovery_pending &&
             get_adc_pool_overflows() == handled_overflows &&
             myogrip_apply_menu(&live, &keyboard, &request);
+        if (accepted && keyboard.connected) servo_session = keyboard.session;
         MG_LOG(I, "MYOGRIP_FSM",
                  "MGACK {\"boot\":%lu,\"menu_id\":%lu,"
                  "\"accepted\":%u,\"revision\":%lu}",
@@ -563,6 +571,11 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
                  (unsigned)accepted, (unsigned long)live.revision);
         /* Acknowledge the exact state before processing the next ADC frame. */
         myogrip_publish(&live, &keyboard);
+      } else if (command == 't') {
+        if (keyboard.connected || live.fsm.state != MG_HOME ||
+            myogrip_servo_test_start() != ESP_OK) {
+          ESP_LOGW("MYOGRIP_SERVO", "Test requires offline HOME and idle servo");
+        }
       } else if (command == 'm') {
         MG_LOG(I, "MYOGRIP_FSM", "DEMO MENU: %s",
                  myogrip_live_demo_menu(&live) ? "loaded" :
@@ -571,6 +584,8 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
         emg_calibration_command(command);
         emg_thresholds_t current_thresholds;
         if (!emg_calibration_get_thresholds(&current_thresholds)) {
+          myogrip_servo_idle();
+          servo_session = 0;
           myogrip_live_gap(&live);
           mg_keyboard_invalidate(&keyboard);
           emg_activity_reset();
@@ -590,6 +605,8 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
         emg_activity_reset();
         emg_episode_reset();
         emg_gesture_reset();
+        myogrip_servo_idle();
+        servo_session = 0;
         myogrip_live_gap(&live);
         mg_keyboard_invalidate(&keyboard);
         previous_activity = NULL;
@@ -777,6 +794,21 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
           return;
         }
 
+        uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000);
+        mg_keyboard_expire(&keyboard, now_ms);
+        if (get_adc_pool_overflows() != handled_overflows) {
+          recovery_pending = true;
+          break;
+        }
+        if (servo_session && !keyboard.connected) {
+          myogrip_servo_idle();
+          myogrip_live_gap(&live);
+          servo_session = 0;
+        } else if (servo_session) {
+          myogrip_servo_follow(&live.fsm);
+        } else {
+          myogrip_servo_test_tick(now_ms);
+        }
         myogrip_publish(&live, &keyboard);
 
         samples_per_channel += PACKET_LEN;
@@ -929,6 +961,11 @@ void app_main(void) {
 
   esp_log_level_set("MYOGRIP_FSM", ESP_LOG_INFO);
 
+  esp_log_level_set("MYOGRIP_SERVO", ESP_LOG_INFO);
+  esp_err_t servo_err = myogrip_servo_test_init();
+  if (servo_err != ESP_OK) {
+    ESP_LOGE(TAG, "Servo disabled: %s", esp_err_to_name(servo_err));
+  }
   BaseType_t console_rc = xTaskCreate(
       emg_console_task, "emg_console", 3 * 1024, NULL, 2, NULL);
 
