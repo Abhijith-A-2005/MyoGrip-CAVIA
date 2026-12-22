@@ -88,7 +88,7 @@ def aggregate_trials(trials: list[dict[str, Any]], questionnaires: pd.DataFrame 
         row["target_suggestion_hit_rate"] = _rate([r.get("target_in_menu") for r in eligible])
         rows.append(row)
     frame = pd.DataFrame(rows)
-    if questionnaires is not None and not questionnaires.empty:
+    if questionnaires is not None and not questionnaires.empty and not frame.empty:
         score_columns = [c for c in ("raw_tlx", "sus_score", "control_score", "confidence_score") if c in questionnaires.columns]
         qcols = ["participant", "condition"] + score_columns
         frame = frame.merge(questionnaires[qcols], on=["participant", "condition"], how="left", validate="one_to_one")

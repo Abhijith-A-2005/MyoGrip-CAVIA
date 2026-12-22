@@ -131,3 +131,12 @@ def test_a_bad_questionnaire_file_is_reported_and_leaves_the_trial_results(tmp_p
     assert adaptive(results)["metrics"]["commands"]["mean"] == 1
     assert adaptive(results)["metrics"]["control_score"]["mean"] is None
     assert problem in results["quality"]["questionnaire_issues"][0]
+
+
+def test_an_answer_sheet_before_the_first_trial_is_fine(tmp_path):
+    pytest.importorskip("pandas")
+    append(tmp_path / "now.jsonl", trial(1, "P01")[:0])
+    answers(tmp_path, ("P01", "C3_ADAPTIVE"))
+    results = EvaluationResults(tmp_path / "now.jsonl", lambda: None)()
+    assert results["data_available"] is False
+    assert "No trials for questionnaire row P01/C3_ADAPTIVE" in results["quality"]["questionnaire_issues"]
