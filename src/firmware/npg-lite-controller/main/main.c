@@ -345,13 +345,20 @@ static bool battery_check(int battery_reading) {
       }
     }
   }
+  static unsigned battery_frames;
+  if (++battery_frames >= 10 || percent < 5) {
+    battery_frames = 0;
+    ESP_LOGI("MYOGRIP_ADC", "battery=%.3f V estimate=%u%% stack_free_min=%lu",
+             (double)voltage, (unsigned)percent,
+             (unsigned long)uxTaskGetStackHighWaterMark(NULL));
+  }
   if (percent < 5) {
     // To Do: change to heartbeat
     set_pixel(5, RED, 10);
+    ESP_LOGE("NPG-IDF", "Low Battery, stopping ADC and BLE. Charge before use");
     mg_ble_disconnect();
     nimble_port_stop(); // stop ble
     adc_continuous_stop(adc_handle);
-    ESP_LOGE("NPG-IDF", "Low Battery, please charge device before use");
     return false;
   }
 
@@ -878,6 +885,7 @@ void app_main(void) {
   gpio_config(&gpio_conf);
 #endif
 
+  esp_log_level_set("GAP", ESP_LOG_INFO);
   /* NimBLE stack initialization */
   ret = nimble_port_init();
   if (ret != ESP_OK) {
