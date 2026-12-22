@@ -43,6 +43,7 @@ class SessionState:
 # camera menu, so it could not be measured. Session changes wait for the same moment.
 HAND_BUSY = "Open the hand first: press E (hard extension) on its own, then try again"
 NOT_HOME = "The last grip is finished: press E (hard extension) once more to go Home, then try again"
+MENU_USED = "The last menu is still open: press E (hard extension) to go Home, then try again"
 
 
 class Session:

@@ -452,3 +452,21 @@ def test_after_a_grip_the_next_step_waits_for_home_and_says_so(rt):
     rt.control({"action": "start_trial"})
     step(rt)
     assert rt.session.state.trial_active
+
+
+@pytest.mark.parametrize("condition, gesture", [("C2_STATIC", "d"), ("C2_STATIC", "s"), ("C1_MANUAL", "s")])
+def test_trial_needs_a_menu_nobody_has_touched(rt, condition, gesture):
+    # e.g. the last trial was ended without a grip, with the Full Menu open or the selection moved
+    use(rt, condition)
+    if condition != "C1_MANUAL":
+        lock(rt)
+    press(rt, gesture)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert not rt.session.state.trial_active
+    assert "last menu is still open" in rt.test["hub"].last("notice")["message"]
+    press(rt, "e")
+    step(rt, n=3)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert rt.session.state.trial_active

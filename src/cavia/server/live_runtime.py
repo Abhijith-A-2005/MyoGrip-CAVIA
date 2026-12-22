@@ -19,12 +19,12 @@ from typing import IO, Callable
 
 from cavia.arbitration.engine import ArbitrationEngine
 from cavia.arbitration.preferences import PreferenceStore
-from cavia.core.contracts import Activity, Condition
+from cavia.core.contracts import Activity, Condition, FsmState
 from cavia.runtime.controller import LiveSimApp
 from keyboard_sim.fsm.machine import ACTUATION_STATES
 
 from .hub import Hub
-from .session import HAND_BUSY, NOT_HOME, Session, participant_id
+from .session import HAND_BUSY, MENU_USED, NOT_HOME, Session, participant_id
 from .vision_feed import VisionFeed
 
 log = logging.getLogger(__name__)
@@ -222,6 +222,10 @@ class DashboardRuntime:
                     raise ValueError(HAND_BUSY)
                 if self.app.frozen and not self.app.manual:
                     raise ValueError(NOT_HOME)
+            if data.get("action") == "start_trial":
+                fsm = self.app.fsm
+                if fsm.selected or (fsm.state is FsmState.FULL and not self.app.manual):
+                    raise ValueError(MENU_USED)
             if data.get("action") == "set_session":
                 if not self.app.can_set_user():
                     raise ValueError("Release all keys, then change the session")

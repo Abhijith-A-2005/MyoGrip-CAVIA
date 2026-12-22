@@ -15,7 +15,7 @@ from cavia.arbitration.engine import ArbitrationEngine
 from cavia.arbitration.preferences import PreferenceStore
 from cavia.core.contracts import Condition
 from .device_link import GRIPS, keyboard_line, menu_line, next_keyboard_session
-from .session import HAND_BUSY, NOT_HOME, participant_id
+from .session import HAND_BUSY, MENU_USED, NOT_HOME, participant_id
 
 log = logging.getLogger(__name__)
 MENU_STATES = {"HOME", "ADAPTIVE", "FULL"}
@@ -528,6 +528,9 @@ class DeviceDashboardRuntime:
                 else:
                     if action == "start_trial":
                         self._require_released_grip()
+                        menu = self.snapshot
+                        if menu is not None and (menu["selected"] or (menu["state"] == "FULL" and not self.manual)):
+                            raise ValueError(MENU_USED)
                     self.session.control(data)
         except ValueError as exc:
             self.audit("control_rejected", action=data.get("action") if kind == "control" else kind,

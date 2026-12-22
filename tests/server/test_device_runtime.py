@@ -607,3 +607,14 @@ def test_trial_cannot_start_while_the_board_is_in_a_grip(rt):
     rt.control({"action": "start_trial"})
     rt.tick(0)
     assert rt.session.state.trial_active
+
+
+@pytest.mark.parametrize("left", [{"state": "FULL"}, {"selected": 1}])
+def test_board_trial_needs_a_menu_nobody_has_touched(rt, left):
+    prepare_menu(rt)
+    rt.test.board.emit(gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1, **left)
+    rt.tick(0)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert not rt.session.state.trial_active
+    assert "last menu is still open" in logged(rt, "control_rejected")[-1]["reason"]
