@@ -112,7 +112,15 @@ rest_end, note}` (the live runtime adds more, e.g. `key_down`, `confirmed`, `sta
 instructed task; the four task fields are `null` for a free trial without a task);
 `trial_end.data` holds `{"trial", "grasp_success": bool, "notes": str}` (experimenter-marked).
 `rest_start.data` holds `{"rest"}` and `rest_end.data` `{"rest", "duration_s"}`: an instructed rest with
-the hand relaxed, for counting false activations. A rest never overlaps a trial.
+the hand relaxed, for counting false activations. A rest never overlaps a trial. With the board, both also
+hold `emg_armed`: whether it could detect gestures at that moment. A quiet rest counts as zero false
+activations only when it is true at both ends.
+`confirmed.data.interaction_id` identifies the selection (`null` when the board selection is not learned), and
+`preference_update.data.selection` is the stored selection, from the keyboard and the board alike. The last
+update for an `interaction_id` wins, since an accepted selection can still be cancelled. It can be logged after
+`trial_end`, so match it by `interaction_id`; a cancellation after `trial_end` is not the user backing out.
+Gestures are logged as `key_down` from the keyboard and as `emg` from the board. Both controllers write to one
+file and number menus separately, so match `menu_id` together with `data.controller`.
 
 Vision records may be decimated to state changes only to keep logs small.
 
@@ -221,7 +229,8 @@ Server: `src/cavia/server/` (`python -m cavia.server`). Client: `src/dashboard/`
 
 Endpoints: `ws://<host>:8000/ws` (state), `http://<host>:8000/video` (MJPEG of the raw camera frame;
 the dashboard draws its own overlays; 503 until the first frame, and the stream ends after 5 s without
-a new frame), `http://<host>:8000/api/history?user=<id>` (one user's selection history, below), and the
+a new frame), `http://<host>:8000/api/history?user=<id>` (one user's selection history, below),
+`http://<host>:8000/api/evaluation` (study results, below), and the
 built UI from `src/dashboard/web/dist/`. `system.camera.fps` and `latency_ms`
 (capture to server) come from the frame stream when it is flowing; `latency_ms` 0 means not measured.
 
@@ -286,8 +295,14 @@ same rules as `keyboard_sim.emg.keyboard.KeyboardEmg`. Control actions become `t
 The server drives `LiveSimApp` (§8) on one runtime thread: `menu` is the controller's current
 `decision.proposal`, `fsm` is its FSM status, and `emg` events are the gestures that reached the FSM from a
 real key press (the controller's own internal calls are not reported). `set_session` is accepted only before a
-grip is confirmed (CAVIA Home or an unconfirmed menu, which it clears) with all keys released, and only
-for `C3_ADAPTIVE`; the participant ID selects the preference profile. Rejected controls are logged as `control_rejected` and sent to the browser as a `notice`.
+grip is confirmed (CAVIA Home or an unconfirmed menu, which it clears) with all keys released; the participant
+ID selects the preference profile. In `C1_MANUAL` detection is paused and a `FULL_MENU` proposal with no `items`
+is loaded at every Home; its context object is `unknown`. `C2_STATIC` always proposes `FULL_COMPATIBLE` in the
+default order. Only `C3_ADAPTIVE` selections teach the ranking. With the board, a new condition takes effect
+after the board has been Home (HE); until then `start_trial` is rejected. Both
+`start_trial` and `set_session` are rejected while the hand is in a grip (closing, holding or opening) and, except
+in `C1_MANUAL`, in the Full Menu that follows it, until HE returns to CAVIA Home.
+`start_trial` also needs an untouched menu: not an open Full Menu (except in `C1_MANUAL`) or a moved selection. Rejected controls are logged as `control_rejected` and sent to the browser as a `notice`.
 
 Users are preference profiles. A participant ID is upper case: letters, digits, `-` and `_`, up to 24
 characters. `users` lists registered profiles (`add_user`, the startup user, and any user switched to with
@@ -306,13 +321,20 @@ cannot start during a rest, a rest cannot start during a trial, and the session 
 {"user": "P01",
  "summary": {"total": 4, "accepted": 3, "cancelled": 1, "adaptive": 3, "full": 1, "first_option": 2},
  "preferences": [{"object": "cup", "region": "handle", "grip": "LATERAL", "n": 2}],
- "selections": [{"id": "...", "time": 1761120000.1, "object": "cup", "region": "handle", "grip": "LATERAL",
+ "selections": [{"id": "...", "condition": "C3_ADAPTIVE", "time": 1761120000.1, "object": "cup", "region": "handle", "grip": "LATERAL",
                  "menu": "adaptive", "rank": 1, "policy": "TOP_TWO", "items": ["LATERAL", "PINCH"],
                  "ranking_source": "region", "region_confidence": 0.9, "compatible": true,
                  "instructed": false, "status": "accepted", "grasp_success": null}]}
 ```
 
-`selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
+`GET /api/evaluation` returns the `results.json` of `python -m cavia.eval`, computed from every log in the
+`--log-dir` folder: `conditions` (mean and SD across participants, per metric), `participants` (each one's means
+per condition) and `adaptation` (means per Adaptive trial index). It is recomputed when a trial or rest ends, and
+writes no files. Questionnaire scores come from `questionnaires.csv` in the same folder (columns as in
+`docs/questionnaires_template.csv`), read again when it changes. Problems in it are listed in
+`quality.questionnaire_issues`; an unreadable file or duplicate rows leave out the scores, never the trials. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
+
+In `/api/history`, `selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
 1-based position in the Adaptive Menu (null when chosen from the Full Menu). `preferences` counts
 accepted, compatible, non-instructed selections per object and region: the counts that rank the menu.
 

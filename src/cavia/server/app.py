@@ -59,6 +59,7 @@ def create_app(
     frames: FrameReceiver | None = None,
     on_shutdown: Callable[[], None] | None = None,
     history: HistoryReader | None = None,
+    evaluation: Callable[[], dict] | None = None,
 ) -> FastAPI:
     """`on_key` and `on_control` run on the server thread; keep them short and thread-safe.
 
@@ -86,6 +87,19 @@ def create_app(
         if history is None:
             return JSONResponse({"detail": "No preference history on this server"}, status_code=404)
         return history(user.strip())
+
+    @app.get("/api/evaluation", response_model=None)
+    def evaluation_results() -> dict | JSONResponse:
+        if evaluation is None:
+            return JSONResponse({"detail": "No session logs on this server"}, status_code=404)
+        try:
+            return evaluation()
+        except ImportError:
+            return JSONResponse({"detail": 'Results need the evaluation packages: pip install -e ".[eval]"'},
+                                status_code=503)
+        except Exception:  # noqa: BLE001  the page shows the message; the log has the cause
+            log.exception("Could not compute the evaluation results")
+            return JSONResponse({"detail": "Could not compute the results; see the server log"}, status_code=500)
 
     @app.get("/video", response_model=None)
     def video() -> JSONResponse | StreamingResponse:

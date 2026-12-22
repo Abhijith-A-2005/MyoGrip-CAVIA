@@ -1,0 +1,64 @@
+.ec {
+  --cond: var(--moss);
+}
+
+.ec [data-cond="C2_STATIC"] {
+  --cond: var(--emerald);
+}
+
+.ec [data-cond="C3_ADAPTIVE"],
+.ec[data-cond="C3_ADAPTIVE"] {
+  --cond: var(--glow);
+}
+
+.ec-grid {
+  stroke: var(--deep);
+  stroke-width: 1;
+}
+
+.ec-tick,
+.ec-name {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  fill: var(--sage);
+}
+
+.ec-tick {
+  font-variant-numeric: tabular-nums;
+}
+
+.ec-mean,
+.ec-line {
+  fill: none;
+  stroke: var(--cond);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ec-person > .ec-line {
+  stroke: var(--sage);
+  opacity: 0.55;
+}
+
+.ec-person:hover > .ec-line,
+.ec-person:focus-within > .ec-line {
+  stroke: var(--ivory);
+  opacity: 1;
+}
+
+.ec-dot {
+  fill: var(--cond);
+  stroke: var(--void);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+
+.ec-mark {
+  outline: none;
+}
+
+.ec-mark:hover .ec-dot,
+.ec-mark:focus-visible .ec-dot {
+  stroke: var(--ivory);
+}

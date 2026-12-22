@@ -13,6 +13,7 @@ import webbrowser
 from cavia.core.contracts import Condition
 
 from .app import create_app
+from .evaluation import EvaluationResults
 from .history import read_history
 from .device_link import add_device_options, create_link
 from .combined_runtime import CombinedDashboardRuntime
@@ -289,6 +290,7 @@ def main(argv=None):
             frames=frames,
             on_shutdown=stack.close,
             history=lambda user: read_history(runtime.history_db, user),
+            evaluation=EvaluationResults(log_path, lambda: hub.latest("session")),
         )
 
         runtime.start()
