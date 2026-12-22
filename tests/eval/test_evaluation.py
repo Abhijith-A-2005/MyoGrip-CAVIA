@@ -721,3 +721,13 @@ def test_blank_spreadsheet_rows_are_not_participants(tmp_path):
     path.write_text(path.read_text().rstrip("\n") + "\n" + "," * columns + "\n")
     scored, issues = load_and_score_questionnaires(path)
     assert list(scored["participant"]) == ["P01"] and issues == []
+
+
+def test_manual_trial_without_a_grip_is_not_blamed_on_the_camera():
+    # The hand was still in the last grip, so no new menu came up during the trial.
+    def r(ts, kind, data):
+        return rec(ts, kind, data, trial=1, condition="C1_MANUAL")
+    row = process([r(0, "trial_start", {"trial": 1, "target_grip": "POWER", "practice": False}),
+                   r(1, "key_down", {"key": "a"}),
+                   r(5, "trial_end", {"trial": 1, "grasp_success": True})])[0][0]
+    assert row["status"] == "no_confirm"

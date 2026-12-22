@@ -174,7 +174,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 status = "aborted"
             elif first_confirm is not None and first_menu is not None:
                 status = "valid"
-            elif locked is None and first_menu is None:
+            elif locked is None and first_menu is None and condition != "C1_MANUAL":
                 status = "no_lock"
             else:
                 status = "no_confirm"
