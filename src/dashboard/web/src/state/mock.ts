@@ -129,7 +129,7 @@ export function mockHistory(user: string): HistoryMsg {
   const selections: HistorySelection[] = (MOCK_PICKS[user] ?? []).map(([object, region, grip, menu, policy, items, status, h], i) => {
     const index = items.indexOf(grip);
     return {
-      id: `mock-${user}-${i}`, time: t - h * 3600, object, region, grip, menu,
+      id: `mock-${user}-${i}`, condition: "C3_ADAPTIVE" as const, time: t - h * 3600, object, region, grip, menu,
       rank: menu === "adaptive" && index >= 0 ? index + 1 : null,
       policy, items, ranking_source: policy === "FULL_COMPATIBLE" ? "default" : "region",
       region_confidence: 0.82, compatible: !INCOMPATIBLE.has(`${object}|${region}|${grip}`),

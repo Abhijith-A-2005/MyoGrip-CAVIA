@@ -643,3 +643,36 @@ def test_a_late_update_is_never_credited_to_the_next_trial():
     first, second = process(records)[0]
     assert first["from_full_menu"] is True
     assert (second["from_full_menu"], second["compatible"], second["selection_status"]) == (None, None, None)
+
+
+def manual_trial(t0=0, number=1):
+    def r(ts, kind, data):
+        return rec(t0 + ts, kind, data, trial=number, condition="C1_MANUAL")
+    shown = r(0.5, "menu", {"decision": {"menu_id": number, "policy": "FULL_MENU", "items": [], "compatible": [],
+                                         "full_menu": ["POWER", "PINCH", "TRIPOD", "LATERAL"]}})
+    return [
+        r(0, "vision", {"state": "LOCKED"}), shown,
+        r(1, "trial_start", {"trial": number, "target_grip": "PINCH", "practice": False}),
+        r(2, "key_down", {"key": "s"}), r(3, "key_down", {"key": "a"}),
+        r(3, "confirmed", {"menu_id": number, "interaction_id": f"m{number}", "grip": "PINCH"}),
+        r(4, "preference_update", {"selection": {"interaction_id": f"m{number}", "grip": "PINCH", "from_full_menu": 1,
+                                                 "compatible": 0, "status": "accepted"}}),
+        r(5, "trial_end", {"trial": number, "grasp_success": True}),
+    ]
+
+
+def test_manual_trials_have_no_suggestion_metrics():
+    row = process(manual_trial())[0][0]
+    assert (row["status"], row["commands"], row["selection_time_s"], row["incorrect"]) == ("valid", 2, 2.0, False)
+    for metric in ("override", "compatible", "first_option_accepted", "target_in_menu", "target_first", "t_lock_s"):
+        assert row[metric] is None, metric
+    assert row["menu_len"] == 4 and row["from_full_menu"] is True
+
+
+def test_pipeline_compares_manual_with_adaptive(tmp_path):
+    records = [*manual_trial(0, 1), *manual_trial(20, 2), *run_trial(40, 3), *run_trial(60, 4)]
+    results = run_pipeline(write_log(tmp_path / "in", records), tmp_path / "out", figures=False)["results"]
+    manual = results["conditions"]["C1_MANUAL"]["metrics"]
+    assert manual["commands"]["mean"] == 2.0
+    assert manual["override_rate"]["mean"] is None and manual["first_option_acceptance_rate"]["mean"] is None
+    assert [p["condition"] for p in results["participants"]] == ["C1_MANUAL", "C3_ADAPTIVE"]

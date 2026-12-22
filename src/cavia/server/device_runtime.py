@@ -45,6 +45,8 @@ class DeviceDashboardRuntime:
         self.frozen = False
         self.calibration_mode = False
         self.menus_enabled = True
+        self._condition = session.state.condition
+        self._await_home = False         # the board still shows the previous condition's menu
         self.keyboard_session = None
         self.keyboard_sequence = self.keyboard_mask = 0
         self.browser_keys_at = clock()
@@ -175,6 +177,24 @@ class DeviceDashboardRuntime:
         self._users_dirty = False
         self.hub.publish("users", {"current": self.session.state.participant, "users": self.store.users()})
 
+    @property
+    def manual(self):
+        """Manual cycling (C1): no vision, the Full Menu is always there."""
+        return self.session.state.condition == Condition.C1_MANUAL.value
+
+    def apply_session(self):
+        """Start over for the session's participant and condition."""
+        self._reset_context()
+        self.frozen = False
+        self.store.add_user(self.session.state.participant)
+        if self.session.state.condition != self._condition:
+            self._condition = self.session.state.condition
+            self.detection_control(self.manual)
+            # The board keeps showing the old condition's menu, and an open Full Menu stays open when a
+            # new menu is loaded. So nothing is offered and no trial starts until it has been Home.
+            self._await_home = (not self.manual and self.snapshot is not None
+                                and self.snapshot["state"] != "HOME")
+
     def _reset_context(self):
         self._cancel_selection("connection changed")
         self.latest_selection = None
@@ -190,20 +210,23 @@ class DeviceDashboardRuntime:
 
     def receive_vision(self, result):
         stamp = result.get("ts")
-        if (self.frozen or type(stamp) not in (int, float) or not math.isfinite(stamp)
+        if (self.frozen or self.manual or type(stamp) not in (int, float) or not math.isfinite(stamp)
                 or stamp <= self.resume_after or stamp > self.clock() + 0.1):
             return
         if self.vision is None or stamp > self.vision["ts"]:
             self.vision = result.copy()
 
     def _resume(self):
-        self.frozen = False
+        self.frozen = self._await_home = False
         self.pending = self.current_key = self.current_menu_id = self.vision = None
         self.resume_after = self.clock()
         self.menu_keyboard_used = False
         self._menu_kind = None
-        self.detection_control(False)
-        self.audit("vision_resumed", after=self.resume_after)
+        self.detection_control(self.manual)
+        if self.manual:
+            self.audit("menu_cleared", reason="HOME")
+        else:
+            self.audit("vision_resumed", after=self.resume_after)
 
     def _cancel_selection(self, reason):
         if self.pending_selection is not None:
@@ -332,7 +355,7 @@ class DeviceDashboardRuntime:
             return decision.proposal.to_dict()
         adaptive = [GRIPS[g] for g in packet["adaptive"][:packet["adaptive_count"]]]
         full = [GRIPS[g] for g in packet["full"][:packet["full_count"]]]
-        return {"ts": 0.0, "menu_id": packet["menu_id"], "condition": Condition.C3_ADAPTIVE.value,
+        return {"ts": 0.0, "menu_id": packet["menu_id"], "condition": self.session.state.condition,
                 "context": {"object": None, "region": None, "region_confidence": 0.0},
                 "policy": "FULL_COMPATIBLE" if adaptive else "FULL_MENU", "items": adaptive,
                 "scores": [0.0] * len(adaptive),
@@ -386,9 +409,12 @@ class DeviceDashboardRuntime:
 
     def _offer_menu(self):
         packet, vision = self.snapshot, self.vision
-        if (not self.menus_enabled or packet is None or vision is None or self.frozen or self.calibration_mode or not self.keyboard_ready()
-                or not packet["menu_ready"] or packet["state"] not in MENU_STATES
-                or self.clock() - vision["ts"] > self.result_timeout
+        if (not self.menus_enabled or packet is None or self.frozen or self.calibration_mode or not self.keyboard_ready()
+                or not packet["menu_ready"] or packet["state"] not in MENU_STATES or self._await_home):
+            return
+        if self.manual:
+            vision = {"object": "unknown"}
+        elif (vision is None or self.clock() - vision["ts"] > self.result_timeout
                 or vision.get("state") != "LOCKED" or vision.get("stable") is not True):
             return
         try:
@@ -407,10 +433,10 @@ class DeviceDashboardRuntime:
             self.pending = None
             return
         if self.pending is None or self.pending[1] != key:
-            decision = self.engine.propose(request)
+            decision = self.engine.propose(request, Condition(self.session.state.condition))
             # A pre-existing board menu cannot be mistaken for our new acknowledgement.
             if decision.proposal.menu_id == packet["menu_id"]:
-                decision = self.engine.propose(request)
+                decision = self.engine.propose(request, Condition(self.session.state.condition))
             self.decisions[decision.proposal.menu_id] = decision
             self.pending = (decision, key)
             self.sent_revision = None
@@ -476,14 +502,11 @@ class DeviceDashboardRuntime:
                     self.device.send(command + "\n")
                 elif action == "set_session":
                     if (not self.keyboard_ready() or self.snapshot["state"] not in MENU_STATES
-                            or self.frozen or not self.snapshot["menu_ready"] or self.keyboard_mask):
+                            or (self.frozen and not self.manual) or not self.snapshot["menu_ready"] or self.keyboard_mask):
                         raise ValueError("Change participant before confirming a grip, while resting with keys released")
-                    if data.get("condition") != Condition.C3_ADAPTIVE.value:
-                        raise ValueError("Live arbitration currently supports C3 only")
                     participant_id(data.get("participant"))
                     self.session.control(data)
-                    self._reset_context()
-                    self.store.add_user(self.session.state.participant)
+                    self.apply_session()
                     self._publish_users()
                 elif action == "add_user":
                     user = participant_id(data.get("user"))
@@ -492,6 +515,8 @@ class DeviceDashboardRuntime:
                     self.store.add_user(user)
                     self.audit("user_added", user=user)
                     self._publish_users()
+                elif action == "start_trial" and self._await_home:
+                    raise ValueError("Go Home first (hard extension or E): the hand still shows the last condition's menu")
                 else:
                     self.session.control(data)
         except ValueError as exc:

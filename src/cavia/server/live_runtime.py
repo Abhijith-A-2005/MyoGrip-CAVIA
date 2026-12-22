@@ -29,8 +29,6 @@ from .vision_feed import VisionFeed
 
 log = logging.getLogger(__name__)
 
-# The arbitration engine implements Adaptive CAVIA only; C1/C2 need engine support first.
-LIVE_CONDITIONS = frozenset({Condition.C3_ADAPTIVE.value})
 FSM_MIN_INTERVAL = 1 / 30   # progress-only updates at most 30 times a second
 
 
@@ -122,6 +120,7 @@ class DashboardRuntime:
             clock=self.clock,
             audit=self.audit,
             detection_control=self.detection_control,
+            condition=Condition(self.session.state.condition),
         )
         fsm_on_event = self.app.fsm.on_event
 
@@ -219,12 +218,10 @@ class DashboardRuntime:
     def _apply_control(self, data: dict) -> None:
         try:
             if data.get("action") == "set_session":
-                if data.get("condition") not in LIVE_CONDITIONS:
-                    raise ValueError("Live mode serves Adaptive CAVIA only (C1/C2 need engine support)")
                 if not self.app.can_set_user():
                     raise ValueError("Change the session before confirming a grip, with all keys released")
                 self.session.control(data)
-                self.app.set_user(self.session.state.participant)
+                self.app.set_user(self.session.state.participant, Condition(self.session.state.condition))
                 self._store.add_user(self.app.user)
                 self._publish_users()
             elif data.get("action") == "add_user":
