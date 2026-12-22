@@ -1,4 +1,4 @@
-"""USB telemetry and guarded commands for the shared-input board firmware.
+"""USB and BLE telemetry and guarded commands for the shared-input board firmware.
 
 This module transports board state. It does not execute a hand FSM.
 """
@@ -152,7 +152,9 @@ def keyboard_line(snapshot, session, sequence, mask):
 
 
 class DeviceLink:
-    """One serial owner with freshness checks and no queued-command replay."""
+    """One transport owner with freshness checks and no queued-command replay."""
+
+    transport = "USB"
 
     def __init__(self, port, baud=115200, *, clock=time.monotonic, serial_factory=None):
         self.port, self.baud, self.clock = port, baud, clock
@@ -185,7 +187,7 @@ class DeviceLink:
             fresh = self._fresh()
             data = self.last or {}
             return {"status": "connected" if fresh else "stale" if self.connected else "disconnected",
-                    "detail": "USB firmware FSM" if fresh else self.error,
+                    "detail": f"{self.transport} firmware FSM" if fresh else self.error,
                     "battery_pct": None, "calibrated": fresh and bool(data.get("calibrated")),
                     "armed": fresh and bool(data.get("armed")), "calibration": self.calibration,
                     "calibration_log": list(self.calibration_log),
@@ -222,15 +224,18 @@ class DeviceLink:
                 raise ValueError("Command targets an old board boot")
             item = (self.epoch, self.last["boot"], self.clock(), body + "\n")
             try:
-                self.commands.put_nowait(item)
+                self._enqueue(item)
             except queue.Full:
                 raise ValueError("Firmware command queue is full") from None
+
+    def _enqueue(self, item):
+        self.commands.put_nowait(item)
 
     def start(self):
         if self.thread is not None and self.thread.is_alive():
             return
         self.stop_event.clear()
-        self.thread = threading.Thread(target=self._run, name="cavia-usb", daemon=True)
+        self.thread = threading.Thread(target=self._run, name=f"cavia-{self.transport.lower()}", daemon=True)
         self.thread.start()
 
     def close(self):
@@ -271,7 +276,7 @@ class DeviceLink:
             self.error = ("Firmware telemetry stopped advancing" if self.advanced is not None
                           else "Waiting for firmware samples to advance")
 
-    def _write_next(self, device):
+    def _next_command(self):
         try:
             epoch, boot, created, line = self.commands.get_nowait()
         except queue.Empty:
@@ -279,10 +284,50 @@ class DeviceLink:
         with self.lock:
             valid = (self._fresh() and epoch == self.epoch and boot == self.last["boot"]
                      and 0 <= self.clock() - created < COMMAND_SECONDS)
-        if valid:
-            encoded = line.encode("ascii")
+        return line.encode("ascii") if valid else None
+
+    def _write_next(self, device):
+        encoded = self._next_command()
+        if encoded is not None:
             if device.write(encoded) != len(encoded):
                 raise OSError("Partial firmware command write")
+
+    def _opened(self):
+        self._clear_commands()
+        with self.lock:
+            self.epoch += 1
+            self.connections += 1
+            self.connected = True
+            self.last = self.received = self.advanced = None
+            self.packets.clear()
+            self.error = "Waiting for shared-input firmware"
+            self.calibration = ""
+            self.calibration_log.clear()
+
+    def _disconnected(self):
+        with self.lock:
+            self.connected = False
+            self.epoch += 1
+            self.packets.clear()
+        self._clear_commands()
+
+    def _receive_line(self, raw):
+        line = raw.decode("utf-8", errors="replace").strip()
+        with self.lock:
+            self.lines_received += 1
+            self.last_serial_line = line[:1024]
+        data = parse_snapshot(line)
+        if data is not None:
+            self._accept(data)
+            return self.status()["status"] == "connected"
+        elif "MGSTATE " in line:
+            with self.lock:
+                self.discarded_frames += 1
+        elif "MYOGRIP_CAL:" in line:
+            with self.lock:
+                self.calibration = line.split("MYOGRIP_CAL:", 1)[1].strip()[:180]
+                self.calibration_log.append(self.calibration)
+        return False
 
     def _run(self):
         factory = self.serial_factory
@@ -307,16 +352,7 @@ class DeviceLink:
                         # Reapply DTR after RTS, as in Espressif's workaround.
                         device.rts = False
                         device.dtr = False
-                    self._clear_commands()
-                    with self.lock:
-                        self.epoch += 1
-                        self.connections += 1
-                        self.connected = True
-                        self.last = self.received = self.advanced = None
-                        self.packets.clear()
-                        self.error = "Waiting for shared-input firmware"
-                        self.calibration = ""
-                        self.calibration_log.clear()
+                    self._opened()
                     pending = bytearray()
                     while not self.stop_event.is_set():
                         self._write_next(device)
@@ -327,22 +363,8 @@ class DeviceLink:
                             pending.extend(chunk)
                         while b"\n" in pending:
                             raw, _, pending = pending.partition(b"\n")
-                            line = raw.decode("utf-8", errors="replace").strip()
-                            with self.lock:
-                                self.lines_received += 1
-                                self.last_serial_line = line[:1024]
-                            data = parse_snapshot(line)
-                            if data is not None:
-                                self._accept(data)
-                                if self.status()["status"] == "connected":
-                                    last_error = None
-                            elif "MGSTATE " in line:
-                                with self.lock:
-                                    self.discarded_frames += 1
-                            elif "MYOGRIP_CAL:" in line:
-                                with self.lock:
-                                    self.calibration = line.split("MYOGRIP_CAL:", 1)[1].strip()[:180]
-                                    self.calibration_log.append(self.calibration)
+                            if self._receive_line(raw):
+                                last_error = None
                         if len(pending) > 16384:
                             raise ValueError("Oversized serial line")
             except Exception as exc:
@@ -352,25 +374,42 @@ class DeviceLink:
                     log.warning("NPG link: %s", exc)
                     last_error = str(exc)
             finally:
-                with self.lock:
-                    self.connected = False
-                    self.epoch += 1
-                    self.packets.clear()
-                self._clear_commands()
+                self._disconnected()
             self.stop_event.wait(0.5)
+
+
+def add_device_options(parser, *, dashboard=False):
+    group = parser.add_mutually_exclusive_group(required=not dashboard)
+    group.add_argument("--device-port" if dashboard else "--port", dest="device_port",
+                       help="USB serial port, e.g. COM14")
+    group.add_argument("--device-ble" if dashboard else "--ble", dest="device_ble",
+                       nargs="?", const="auto", help="Paired NPG-LITE, optionally by BLE address")
+
+
+def create_link(parser, args, baud=115200):
+    if args.device_ble is not None:
+        from .ble_link import BleDeviceLink
+        if not args.device_ble.strip():
+            parser.error("BLE address must not be empty")
+        return BleDeviceLink(args.device_ble.strip())
+    if args.device_port is not None:
+        if not args.device_port.strip():
+            parser.error("USB port must not be empty")
+        return DeviceLink(args.device_port, baud)
+    return None
 
 
 def main():
     """Read-only hardware check: python -m cavia.server.device_link --port COM14."""
     import argparse
     parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("--port", required=True)
+    add_device_options(parser)
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--seconds", type=float, default=10)
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or not 0.5 <= args.seconds <= 60:
         parser.error("--seconds must be between 0.5 and 60")
-    link = DeviceLink(args.port, args.baud)
+    link = create_link(parser, args, args.baud)
     link.start()
     packets = []
     try:
@@ -387,9 +426,10 @@ def main():
             with link.lock:
                 last_line = link.last_serial_line
             if last_line:
-                print("LAST SERIAL LINE:", repr(last_line))
+                print("LAST LINE:", repr(last_line))
             return 1
-        print("PASS: dashboard serial link receives advancing firmware state")
+        print("PASS: dashboard", "serial" if link.transport == "USB" else "BLE",
+              "link receives advancing firmware state")
         print(f"Frames={len(packets)}, connections={status['connections']}, "
               f"discarded={status['discarded_frames']}, state={packets[-1]['state']}")
         return 0

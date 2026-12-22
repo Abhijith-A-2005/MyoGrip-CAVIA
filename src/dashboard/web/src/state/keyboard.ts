@@ -35,6 +35,13 @@ export function attachKeyboard(transport: Transport) {
     if (held.has(key)) send(key, false);
   };
 
+  const onCameraModeDown = (ev: KeyboardEvent) => {
+    if (ev.key.toLowerCase() !== "c" || ev.repeat || isTyping(ev.target)
+        || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+    ev.preventDefault();
+    transport.send({ type: "control", data: { action: "cycle_camera_mode" } });
+  };
+
   const releaseAll = () => [...held].forEach((key) => send(key, false));
   // Connection/boot changes require a fresh physical key-down, never a held-key replay.
   const generation = () => {
@@ -55,6 +62,7 @@ export function attachKeyboard(transport: Transport) {
   const onVisibility = () => document.hidden && releaseAll();
 
   window.addEventListener("keydown", onDown);
+  window.addEventListener("keydown", onCameraModeDown);
   window.addEventListener("keyup", onUp);
   window.addEventListener("blur", releaseAll);
   document.addEventListener("visibilitychange", onVisibility);
@@ -64,6 +72,7 @@ export function attachKeyboard(transport: Transport) {
     unsubscribe();
     releaseAll();
     window.removeEventListener("keydown", onDown);
+    window.removeEventListener("keydown", onCameraModeDown);
     window.removeEventListener("keyup", onUp);
     window.removeEventListener("blur", releaseAll);
     document.removeEventListener("visibilitychange", onVisibility);

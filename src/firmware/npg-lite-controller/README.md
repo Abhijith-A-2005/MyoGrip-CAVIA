@@ -1,9 +1,12 @@
 # NPG-Lite-IDF-Firmware
 Neuro PlayGround (NPG) Lite (ESP-IDF) firmware repository.
 
+For CAVIA, use the checked-in ESP32-C6 `sdkconfig` with ESP-IDF 5.5.1.
+The dashboard characteristic needs NimBLE security and persistent bonds.
+See [first pairing and wireless checks](../../../docs/device-link.md).
+
 Build
 ```bash
-idf.py set-target esp32c6
 idf.py build
 ```
 

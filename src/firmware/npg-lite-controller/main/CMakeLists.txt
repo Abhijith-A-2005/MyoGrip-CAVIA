@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "src/gap.c"
         "src/gatt.c"
+        "src/myogrip_ble.c"
         "src/led_strip_encoder.c"
         "src/neopixel.c"
         "src/myogrip_fsm.c"
@@ -14,6 +15,7 @@ idf_component_register(
         "src/emg_calibration.c"
         "src/emg_episode.c"
         "src/emg_gesture.c"
+        "src/myogrip_servo_test.c"
 
     PRIV_REQUIRES
         bt
@@ -23,6 +25,7 @@ idf_component_register(
         esp_pm
         esp_timer
         esp_driver_rmt
+        esp_driver_ledc
 
     INCLUDE_DIRS
         "./include"

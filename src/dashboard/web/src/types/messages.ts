@@ -76,7 +76,8 @@ export type EmgMsg = {
 
 export type SystemMsg = {
   /** latency_ms 0 = not measured (hidden in the UI). */
-  camera: { status: HealthStatus; source: "XIAO" | "LAPTOP"; fps: number; latency_ms: number };
+  camera: { status: HealthStatus; mode?: "AUTO" | "XIAO" | "LAPTOP" | null;
+    source: "XIAO" | "LAPTOP"; fps: number; latency_ms: number };
   vision: { status: HealthStatus; model: string };
   hand_link: { status: HealthStatus; battery_pct: number | null; detail?: string;
     calibrated?: boolean; armed?: boolean; calibration?: string; calibration_log?: string[] };
@@ -173,6 +174,7 @@ export type ServerMessage =
 export type GestureKey = "w" | "a" | "s" | "d" | "e";
 
 export type ControlAction =
+  | { action: "cycle_camera_mode" }
   | { action: "device_setup"; enabled: boolean }
   | { action: "device_command"; command: "r" | "f" | "e" | "h" | "v" | "x" | "?" }
   | { action: "start_trial"; task_id: string | null; practice: boolean }

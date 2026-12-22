@@ -10,6 +10,8 @@ following checkpoint.
 ```powershell
 python -m pytest tests/server/test_device_runtime.py tests/server/test_device_link.py -q
 python -m cavia.server.device_runtime --port COM14
+# Or use a paired NPG Lite
+python -m cavia.server.device_runtime --ble --seconds 20
 ```
 
 The hardware check uses an in-memory preference database and one synthetic locked
@@ -33,7 +35,7 @@ PASS: dashboard vision menu acknowledged by firmware
   Refreshes preserve grip identity and the board's Full Menu state.
 - Confirmed actuation pauses vision until the board returns Home. Lost/stale vision
   keeps the last acknowledged menu; it never resets the board automatically.
-- Each USB connection/board boot starts a newer keyboard session with a released
+- Each USB or BLE connection and board boot starts a newer keyboard session with a released
   sequence-1 handshake. Held-mask heartbeats run every 100 ms. Browser state updates
   may release keys but cannot recreate a press after disconnect or timeout.
 - The browser must refresh its held-key state within 350 ms. Calibration controls

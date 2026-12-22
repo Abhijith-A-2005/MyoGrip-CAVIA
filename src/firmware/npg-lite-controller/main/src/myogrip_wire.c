@@ -74,3 +74,16 @@ bool mg_parse_menu_line(const char *line, mg_command_t *out)
     *out = command;
     return true;
 }
+
+/* One complete GATT write. Never interpret a partial write as a keypress. */
+bool mg_parse_ble_write(char *line, size_t length, mg_command_t *out)
+{
+    if (!line || !out || length < 2 || length > 192 ||
+        line[length - 1] != '\n' || memchr(line, '\0', length)) return false;
+    line[length - 1] = '\0';
+    if (line[0] == '@') return mg_parse_menu_line(line, out);
+    if (line[0] == 'K') return mg_parse_keyboard_line(line, out);
+    if (length != 2 || !strchr("rfehvx?m", line[0])) return false;
+    *out = (mg_command_t){.code = line[0]};
+    return true;
+}

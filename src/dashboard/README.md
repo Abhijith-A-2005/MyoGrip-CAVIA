@@ -142,10 +142,12 @@ Tasks and rest windows work the same as live, with the task list from `config/ta
 | `D` | Full menu (LE) | Hold to open |
 | `E` | Back to CAVIA Home (HE) | Leave the grip: controlled opening, then Full menu |
 | `` ` `` | Show or hide the experimenter drawer | |
+| `C` | Cycle live dashboard camera mode: AUTO → XIAO → LAPTOP → AUTO | |
 | `Esc` | Close the drawer | |
 
 Same rules as the pygame simulator: one press is one gesture, a gesture pressed while another key is held
 is ignored as `INVALID`, `A` and `D` together stop the hand, and losing window focus releases every key.
+The standalone `objdet.py` vision window keeps its `A` (auto), `X` (XIAO), and `L` (laptop) shortcuts.
 
 ## Pages
 

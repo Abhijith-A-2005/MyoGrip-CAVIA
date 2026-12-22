@@ -126,3 +126,14 @@ def test_paused_worker_does_not_run_inference(monkeypatch):
     monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=Model))
     vision._detect()
     assert vision.error is None and calls == []
+
+
+def test_live_status_reports_configured_mode_separately_from_active_source():
+    vision = LiveVision()
+    vision.settings = SimpleNamespace(max_frame_age=1.0)
+    vision.stream = SimpleNamespace(mode="xiao")
+    vision._snapshot = {"frame": None, "received_at": 0.0, "source": "LAPTOP"}
+
+    camera = vision.status()["camera"]
+    assert camera["mode"] == "XIAO"
+    assert camera["source"] == "LAPTOP"

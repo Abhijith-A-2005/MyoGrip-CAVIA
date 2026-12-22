@@ -22,6 +22,7 @@
 // Reference:
 // https://github.com/espressif/esp-idf/blob/master/examples/bluetooth/ble_get_started/nimble/NimBLE_GATT_Server/main/src/gatt_svc.c
 #include "gatt.h"
+#include "myogrip_ble.h"
 #include "common.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -54,6 +55,11 @@ static const ble_uuid128_t control_char_uuid = {
     .value = {0xfb, 0x34, 0x9b, 0x5f, 0x80, 0x00, 0x00, 0x80, 0x00, 0x10, 0x00,
               0x00, 0x01, 0xff, 0x00, 0x00}};
 
+// CAVIA dashboard, independent of raw EMG streaming and START/STOP.
+static const ble_uuid128_t cavia_uuid = BLE_UUID128_INIT(
+    0x4b, 0x91, 0x31, 0xc3, 0xc9, 0xc5, 0xcc, 0x8f,
+    0x9e, 0x45, 0xb5, 0x1f, 0x02, 0xc2, 0xaf, 0x4f);
+
 static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -77,6 +83,14 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
                     .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE |
                              BLE_GATT_CHR_F_NOTIFY,
                     .val_handle = &control_char_handle,
+                },
+                {
+                    .uuid = &cavia_uuid.u,
+                    .access_cb = mg_ble_access,
+                    .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_AUTHEN |
+                             BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_AUTHEN |
+                             BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &mg_ble_handle,
                 },
                 {0}, // Terminator for Characteristics
             },

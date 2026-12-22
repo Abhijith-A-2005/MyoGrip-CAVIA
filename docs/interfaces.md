@@ -244,7 +244,7 @@ then incremental messages.
 | `menu` | `MenuProposal` (§3), or `null` to clear both menus | on lock, and on return to HOME |
 | `fsm` | `FsmStatus` (§5) **plus** `returning: bool` (HE controlled opening in progress) | every change, ≥10 Hz in actuation |
 | `emg` | `EmgInput` (§4) | each discrete event and each activity change |
-| `system` | `{camera: {status, source, fps, latency_ms}, vision: {status, model}, hand_link: {status, battery_pct}, emg_source}` | about 1 Hz |
+| `system` | `{camera: {status, mode, source, fps, latency_ms}, vision: {status, model}, hand_link: {status, battery_pct}, emg_source}` | about 1 Hz; camera `mode` is the configured AUTO/XIAO/LAPTOP mode, while `source` is the active camera |
 | `session` | `{participant, condition, trial, trial_active, task, practice, rest, rest_active}` | on change |
 | `tasks` | `{tasks: [{id, object, region, target_grip}]}` | on connect |
 | `users` | `{current, users: [{user, created_at, selections, accepted, last_used}]}` | on connect, add, switch, and after each learned selection |
@@ -349,3 +349,19 @@ through the existing VisionFeed and DashboardRuntime.
 The vision health status may be `paused`. This means inference was
 intentionally paused after grip confirmation. Camera preview continues
 until shutdown. Returning to HOME starts a fresh detection generation.
+
+### NPG Lite dashboard transport
+
+The existing NPG service `4fafc201-1fb5-459e-8fcc-c5c9c331914b` gains characteristic
+`4fafc202-1fb5-459e-8fcc-c5c9c331914b`. After authenticated pairing, read
+`CAVIA/1` and subscribe to notifications. Each GATT write with response contains
+one ASCII command and LF (maximum 192 bytes including LF). The board accepts
+`r f e h v x ? m`, keyboard wire 2 (`K`) and menu wire 3 (`@`). Write success means
+queued. Use the resulting MGSTATE to confirm a change.
+
+Each notification begins with a wrapping 8-bit line ID and a zero-based 7-bit
+fragment index with bit 7 set on the last fragment. The rest is line text, up to
+767 bytes per complete line, without LF. Abandon a partial line on a gap, a new
+index zero or a disconnect. The payload includes MGSTATE, MGACK, MGKEYACK,
+MYOGRIP_CAL and EMG diagnostics. The existing raw EMG and START/STOP
+characteristics are independent. See [device link](device-link.md).

@@ -167,6 +167,23 @@
   color: rgb(238 246 238 / 0.7);
 }
 
+.cam-cycle-hint {
+  position: absolute;
+  right: 28px;
+  bottom: 22px;
+  color: rgb(238 246 238 / 0.62);
+  font-size: var(--t-small);
+  pointer-events: none;
+}
+
+.cam-cycle-hint kbd {
+  padding: 2px 6px;
+  border: 1px solid rgb(238 246 238 / 0.35);
+  border-radius: 4px;
+  color: var(--sage);
+  font: inherit;
+}
+
 .cam-lock {
   display: flex;
   align-items: center;

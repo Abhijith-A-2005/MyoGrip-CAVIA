@@ -5,7 +5,7 @@
 
 void myogrip_live_gap(myogrip_live_t *live)
 {
-    /* Reset is appropriate here only because this build has no motor output. */
+    /* Discard the old menu and confirmation after a discontinuity. */
     live->revision++;
     mg_init(&live->fsm);
     live->calibrated = false;

@@ -168,7 +168,8 @@ class CameraSource:
 
     def __init__(self, settings):
         self.settings = settings
-        self.mode = settings.mode
+        self._mode_lock = threading.Lock()
+        self._mode = settings.mode
         self._xiao = LatestMJPEGStream(settings.url) if settings.ip else None
         self._laptop = LaptopCamera(settings.laptop_index)
         self._xiao_since = None
@@ -189,8 +190,23 @@ class CameraSource:
         if mode != "laptop" and self._xiao is None:
             print("[CAMERA] Set CAVIA_CAMERA_IP in .env and restart first.")
             return
-        self.mode = mode
+        with self._mode_lock:
+            self._mode = mode
         print(f"[CAMERA] Mode: {mode}", flush=True)
+
+    @property
+    def mode(self):
+        with self._mode_lock:
+            return self._mode
+
+    def cycle_mode(self):
+        """Cycle configured camera mode at runtime, skipping an unavailable XIAO."""
+        with self._mode_lock:
+            modes = ("auto", "xiao", "laptop") if self._xiao is not None else ("auto", "laptop")
+            self._mode = modes[(modes.index(self._mode) + 1) % len(modes)]
+            mode = self._mode
+        print(f"[CAMERA] Mode: {mode}", flush=True)
+        return mode
 
     def _fresh(self, snapshot, now):
         return (snapshot["frame"] is not None
@@ -210,11 +226,12 @@ class CameraSource:
             self._xiao_since = None
         self._last_xiao_session = xiao["session"]
 
-        if self.mode == "auto":
+        mode = self.mode
+        if mode == "auto":
             recovered = good and now - self._xiao_since >= self.settings.return_delay
             selected = "xiao" if good and (self._selected == "xiao" or recovered) else "laptop"
         else:
-            selected = self.mode
+            selected = mode
 
         self._laptop.set_enabled(selected == "laptop")
         data = xiao if selected == "xiao" else self._laptop.snapshot()

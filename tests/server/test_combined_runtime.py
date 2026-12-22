@@ -232,6 +232,18 @@ def test_calibration_commands_are_not_forwarded_while_offline(rt):
     assert not rt.firmware.calibration_mode and rt.test.board.sent == []
 
 
+def test_camera_mode_control_is_intercepted_once_without_reaching_session(rt, monkeypatch):
+    cycles, forwarded = [], []
+    rt._camera_mode_control = lambda: cycles.append("cycle")
+    monkeypatch.setattr(rt.keyboard, "control", forwarded.append)
+
+    rt.control({"action": "cycle_camera_mode"})
+    tick(rt)
+
+    assert cycles == ["cycle"]
+    assert forwarded == []
+
+
 def test_live_status_describes_the_active_controller_even_if_usb_is_stale(rt):
     result = runtime_system(offline_system(), rt, rt.test.board)
     assert result["controller"] == "keyboard" and result["hand_link"]["status"] == "stale"
