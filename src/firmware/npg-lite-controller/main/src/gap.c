@@ -133,17 +133,6 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
       set_pixel(0, GREEN, 10);
       conn_handle = event->connect.conn_handle;
       print_conn_desc(&desc);
-      struct ble_gap_upd_params params = {.itvl_min = desc.conn_itvl,
-                                          .itvl_max = desc.conn_itvl,
-                                          .latency = 3,
-                                          .supervision_timeout =
-                                              desc.supervision_timeout};
-      rc = ble_gap_update_params(event->connect.conn_handle, &params);
-      if (rc != 0) {
-        ESP_LOGE(TAG, "failed to update connection parameters, error code: %d",
-                 rc);
-        return rc;
-      }
     } else {
       // Restart advertising on error
       start_advertising();
@@ -172,6 +161,15 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
   case BLE_GAP_EVENT_SUBSCRIBE:
     if (event->subscribe.attr_handle == mg_ble_handle) {
       mg_ble_subscribe(event->subscribe.conn_handle, event->subscribe.cur_notify);
+      if (event->subscribe.cur_notify && !event->subscribe.prev_notify) {
+        /* 15-30 ms, no skipped events. Windows initially offered 52.5 ms
+         * with three skips, leaving little margin for 100 ms heartbeats. */
+        struct ble_gap_upd_params params = {
+            .itvl_min = 12, .itvl_max = 24, .latency = 0,
+            .supervision_timeout = 400};
+        int update = ble_gap_update_params(event->subscribe.conn_handle, &params);
+        if (update) ESP_LOGW(TAG, "CAVIA interval request failed rc=%d", update);
+      }
     }
     if (event->subscribe.attr_handle == data_char_handle) {
       ESP_LOGI(TAG, "Data Characteristic Subscribe: Notify=%d, Indicate=%d",
@@ -182,6 +180,10 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                event->subscribe.cur_notify, event->subscribe.cur_indicate);
     }
     return rc;
+  case BLE_GAP_EVENT_CONN_UPDATE:
+    if (ble_gap_conn_find(event->conn_update.conn_handle, &desc) == 0)
+      print_conn_desc(&desc);
+    return 0;
   case BLE_GAP_EVENT_MTU:
     ESP_LOGI(TAG, "MTU updated to %d", event->mtu.value);
     return rc;
