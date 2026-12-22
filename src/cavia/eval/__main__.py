@@ -11,7 +11,6 @@ import numpy as np
 import pandas as pd
 
 from .aggregate import aggregate_trials, CONDITION_LABELS
-from .figures import generate_figures
 from .loader import load_sessions, session_metadata
 from .questionnaires import load_and_score_questionnaires, TLX_ITEMS, SUS_ITEMS, CONTROL_ITEMS, CONFIDENCE_ITEMS
 from .stats import run_statistics
@@ -216,7 +215,25 @@ def _write_descriptives(trials: pd.DataFrame, aggregate: pd.DataFrame, out: Path
     (out / "descriptive_stats.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def _write_results_json(aggregate: pd.DataFrame, trials: pd.DataFrame, stats: dict, quality: dict, figures: list[str], out: Path) -> None:
+def _participant_series(aggregate: pd.DataFrame) -> list[dict[str, Any]]:
+    """Each participant's mean commands and selection time per condition."""
+    return [{"participant": row["participant"], "condition": row["condition"],
+             "commands": row["commands_mean"], "selection_time_s": row["selection_time_s_mean"]}
+            for row in aggregate.to_dict(orient="records")]
+
+
+def _adaptation_series(trials: pd.DataFrame) -> list[dict[str, Any]]:
+    """Mean over participants at each measured C3 trial index (brief 4.12)."""
+    c3 = trials[(trials["condition"] == "C3_ADAPTIVE") & trials["analysis_eligible"].eq(True)]
+    if c3.empty:
+        return []
+    index = c3.groupby("participant").cumcount() + 1
+    return [{"trial_index": int(i), "n": len(group), "commands": group["commands"].astype(float).mean(),
+             "selection_time_s": group["selection_time_s"].astype(float).mean()}
+            for i, group in c3.groupby(index)]
+
+
+def _write_results_json(aggregate: pd.DataFrame, trials: pd.DataFrame, stats: dict, quality: dict, figures: list[str], out: Path) -> dict[str, Any]:
     condition_data = {}
     metric_map = {
         "commands": "commands_mean", "selection_time_s": "selection_time_s_mean",
@@ -241,6 +258,8 @@ def _write_results_json(aggregate: pd.DataFrame, trials: pd.DataFrame, stats: di
         "research_question": "Can preference-ranked, confidence-adaptive grip menus reduce EMG command burden and selection time without increasing incorrect choices or reducing perceived user control?",
         "data_available": bool(not trials.empty and trials.get("analysis_eligible", pd.Series(dtype=bool)).fillna(False).any()),
         "conditions": condition_data,
+        "participants": _participant_series(aggregate),
+        "adaptation": _adaptation_series(trials),
         "statistics": stats,
         "quality": quality,
         "figures": [{"id": name, "png": f"figures/{name}.png", "svg": f"figures/{name}.svg"} for name in figures],
@@ -250,10 +269,13 @@ def _write_results_json(aggregate: pd.DataFrame, trials: pd.DataFrame, stats: di
             "Synthetic test logs verify calculations only and are not research observations.",
         ],
     }
-    (out / "results.json").write_text(json.dumps(_json_safe(payload), indent=2, allow_nan=False), encoding="utf-8")
+    payload = _json_safe(payload)
+    (out / "results.json").write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
+    return payload
 
 
-def run(input_path: str | Path, out_dir: str | Path, questionnaires_path: str | Path | None = None, time_cap_s: float = 60.0) -> dict[str, Any]:
+def run(input_path: str | Path, out_dir: str | Path, questionnaires_path: str | Path | None = None, time_cap_s: float = 60.0,
+        *, figures: bool = True) -> dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     records, load_report = load_sessions(input_path)
@@ -310,14 +332,16 @@ def run(input_path: str | Path, out_dir: str | Path, questionnaires_path: str | 
     (out / "stats.json").write_text(json.dumps(_json_safe(stats), indent=2, allow_nan=False), encoding="utf-8")
     _write_stats_markdown(stats, out / "stats.md")
 
-    figures_dir = out / "figures"
-    figures = generate_figures(trial_frame, aggregate, figures_dir)
-    quality = _quality_report(records, load_report, trials, rests, questionnaire_issues, figures)
+    generated: list[str] = []
+    if figures:
+        from .figures import generate_figures   # matplotlib is slow to load and draw
+        generated = generate_figures(trial_frame, aggregate, out / "figures")
+    quality = _quality_report(records, load_report, trials, rests, questionnaire_issues, generated)
     (out / "quality_report.json").write_text(json.dumps(_json_safe(quality), indent=2, allow_nan=False), encoding="utf-8")
     _write_exclusions(trials, out / "exclusions.csv")
-    _write_results_json(aggregate, trial_frame, stats, quality, figures, out)
+    results = _write_results_json(aggregate, trial_frame, stats, quality, generated, out)
     return {"out_dir": str(out), "records": len(records), "trials": len(trials), "rest_windows": len(rests),
-            "figures": figures, "quality": quality, "stats": stats}
+            "figures": generated, "quality": quality, "stats": stats, "results": results}
 
 
 def main(argv: list[str] | None = None) -> int:

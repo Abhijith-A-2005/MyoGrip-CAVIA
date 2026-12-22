@@ -563,3 +563,48 @@ def test_questionnaire_without_matching_trials_is_reported(tmp_path):
 def test_lock_from_before_home_does_not_give_the_next_trial_a_zero_lock_time():
     records = run_trial(0, 1) + [rec(9, "vision_resumed", {}, trial=None)] + run_trial(20, 2)
     assert process(records)[0][1]["t_lock_s"] == pytest.approx(1.0)
+
+
+def test_results_hold_the_per_participant_and_adaptation_series(tmp_path):
+    records = [*run_trial(0, 1, condition="C2_STATIC"), *run_trial(20, 2), *run_trial(40, 3)]
+    records[-2]["ts"] += 2          # the second adaptive trial takes 4 s instead of 2 s
+    result = run_pipeline(write_log(tmp_path / "in", records), tmp_path / "out", figures=False)
+    assert result["figures"] == [] and not (tmp_path / "out" / "figures").exists()
+    assert result["results"]["participants"] == [
+        {"participant": "P01", "condition": "C2_STATIC", "commands": 1.0, "selection_time_s": 2.0},
+        {"participant": "P01", "condition": "C3_ADAPTIVE", "commands": 1.0, "selection_time_s": 3.0}]
+    assert result["results"]["adaptation"] == [
+        {"trial_index": 1, "n": 1, "commands": 1.0, "selection_time_s": 2.0},
+        {"trial_index": 2, "n": 1, "commands": 1.0, "selection_time_s": 4.0}]
+
+
+def test_menu_used_up_by_the_previous_trial_does_not_start_the_clock():
+    # Still in the old Full Menu at Start trial: going home and locking again is not selection time.
+    records = [
+        *run_trial(0, 1),
+        rec(10, "trial_start", {"trial": 2, "target_grip": "POWER", "practice": False}, trial=2),
+        rec(11, "key_down", {"key": "e"}, trial=2),
+        rec(11, "vision_resumed", {}, trial=2),
+        rec(14, "vision", {"state": "LOCKED"}, trial=2),
+        menu(15, 2, ["POWER"]),
+        rec(16, "key_down", {"key": "a"}, trial=2),
+        rec(16, "confirmed", {"menu_id": 2, "grip": "POWER"}, trial=2),
+        rec(18, "trial_end", {"trial": 2}, trial=None),
+    ]
+    row = process(records)[0][1]
+    assert row["selection_time_s"] == pytest.approx(1.0)
+    assert row["commands"] == 1
+
+
+def test_choosing_again_from_the_previous_trials_menu_is_a_valid_trial():
+    records = [
+        *run_trial(0, 1),
+        rec(10, "trial_start", {"trial": 2, "target_grip": "POWER", "practice": False}, trial=2),
+        rec(12, "key_down", {"key": "s"}, trial=2),
+        rec(13, "key_down", {"key": "a"}, trial=2),
+        rec(13, "confirmed", {"menu_id": 1, "grip": "POWER"}, trial=2),
+        rec(18, "trial_end", {"trial": 2}, trial=None),
+    ]
+    row = process(records)[0][1]
+    assert (row["status"], row["commands"]) == ("valid", 2)
+    assert row["selection_time_s"] == pytest.approx(3.0)

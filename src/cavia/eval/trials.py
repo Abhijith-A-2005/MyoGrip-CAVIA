@@ -129,7 +129,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
         session_records.sort(key=lambda r: (r["ts"], r.get("_line", 0)))
         meta = metadata.get(session, {})
         started: dict[str, Any] = {}               # data of the latest session_start
-        on_screen: dict[Any, dict[str, Any]] = {}  # controller -> its menu that is still showing
+        on_screen: dict[Any, dict[str, Any]] = {}  # controller -> its menu that is still showing, and whether it was confirmed
         vision_locked = False
         active: dict[str, Any] | None = None
 
@@ -146,14 +146,19 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             t_end = end_record["ts"] if end_record else None
             end_ts = float(t_end) if t_end is not None else None
             in_trial = [r for r in tr_records if r["ts"] >= t_start and (end_ts is None or r["ts"] <= end_ts)]
-            # A menu already showing at Start trial counts from the start of the trial.
-            menus = [(t_start, _menu_payload(r), _data(r).get("controller")) for r in active["on_screen"]]
+            menus = []
             confirmations = []
             for r in in_trial:
                 if r.get("type") == "menu":
                     menus.append((r["ts"], _menu_payload(r), _data(r).get("controller")))
                 elif r.get("type") == "confirmed":
                     confirmations.append(r)
+            # A menu already showing at Start trial counts from the start of the trial. One the
+            # previous trial used up counts only if this trial chooses from it again.
+            chosen = _data(confirmations[0]) if confirmations else {}
+            showing = [(_menu_payload(m["record"]), _data(m["record"]).get("controller"), m["used"]) for m in active["on_screen"]]
+            menus = [(t_start, payload, controller) for payload, controller, used in showing
+                     if not used or (_menu_id(payload), controller) == (chosen.get("menu_id"), chosen.get("controller"))] + menus
             confirmations = [r for r in confirmations
                              if _had_menu(menus, r["ts"], _data(r).get("controller"))]
             first_confirm = confirmations[0] if confirmations else None
@@ -288,13 +293,15 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 if active is not None:
                     finish_trial(None, forced_aborted=True)
                 active = {"start": record, "records": [record], "identity": _identity(record, started, meta),
-                          "on_screen": list(on_screen.values()), "locked": vision_locked}
+                          "on_screen": [dict(m) for m in on_screen.values()], "locked": vision_locked}
             elif active is not None:
                 active["records"].append(record)
                 if kind == "trial_end":
                     finish_trial(record)
             if kind == "menu":
-                on_screen[data.get("controller")] = record
+                on_screen[data.get("controller")] = {"record": record, "used": False}
+            elif kind == "confirmed" and data.get("controller") in on_screen:
+                on_screen[data.get("controller")]["used"] = True
             elif kind in MENU_REMOVED:
                 on_screen.pop(data.get("controller"), None)
                 if kind == "vision_resumed":
