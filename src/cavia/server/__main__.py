@@ -14,7 +14,7 @@ from cavia.core.contracts import Condition
 
 from .app import create_app
 from .history import read_history
-from .device_link import DeviceLink
+from .device_link import add_device_options, create_link
 from .combined_runtime import CombinedDashboardRuntime
 from .hub import Hub
 from .session import Session
@@ -105,7 +105,7 @@ def main(argv=None):
         default="live",
     )
 
-    parser.add_argument("--device-port", help="Firmware serial port, e.g. COM14; omit for keyboard simulation")
+    add_device_options(parser, dashboard=True)
     parser.add_argument("--device-baud", type=int, default=115200)
     parser.add_argument("--replay", type=Path)
     parser.add_argument("--record-vision", type=Path)
@@ -130,8 +130,7 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
 
-    if args.device_port is not None and not args.device_port.strip():
-        parser.error("--device-port must not be empty")
+    device = create_link(parser, args, args.device_baud)
     if args.device_baud <= 0:
         parser.error("--device-baud must be positive")
     if not args.user.strip():
@@ -229,10 +228,8 @@ def main(argv=None):
             tasks=tasks,
         )
 
-        device = None
         runtime_options = {}
-        if args.device_port:
-            device = DeviceLink(args.device_port, args.device_baud)
+        if device is not None:
             device.start()
             stack.callback(device.close)
             runtime_options["device"] = device

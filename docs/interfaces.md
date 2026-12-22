@@ -327,3 +327,19 @@ through the existing VisionFeed and DashboardRuntime.
 The vision health status may be `paused`. This means inference was
 intentionally paused after grip confirmation. Camera preview continues
 until shutdown. Returning to HOME starts a fresh detection generation.
+
+### NPG Lite dashboard transport
+
+The existing NPG service `4fafc201-1fb5-459e-8fcc-c5c9c331914b` gains characteristic
+`4fafc202-1fb5-459e-8fcc-c5c9c331914b`. After authenticated pairing, read
+`CAVIA/1` and subscribe to notifications. Each GATT write with response contains
+one ASCII command and LF (maximum 192 bytes including LF). The board accepts
+`r f e h v x ? m`, keyboard wire 2 (`K`) and menu wire 3 (`@`). Write success means
+queued. Use the resulting MGSTATE to confirm a change.
+
+Each notification begins with a wrapping 8-bit line ID and a zero-based 7-bit
+fragment index with bit 7 set on the last fragment. The rest is line text, up to
+767 bytes per complete line, without LF. Abandon a partial line on a gap, a new
+index zero or a disconnect. The payload includes MGSTATE, MGACK, MGKEYACK,
+MYOGRIP_CAL and EMG diagnostics. The existing raw EMG and START/STOP
+characteristics are independent. See [device link](device-link.md).

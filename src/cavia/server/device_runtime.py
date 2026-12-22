@@ -499,11 +499,11 @@ class DeviceDashboardRuntime:
 def main():
     """Test vision-menu arbitration against a real board without launching the UI."""
     import argparse
-    from .device_link import DeviceLink
+    from .device_link import add_device_options, create_link
     from .hub import Hub
     from .session import Session
     parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("--port", required=True)
+    add_device_options(parser)
     parser.add_argument("--seconds", type=float, default=8)
     parser.add_argument("--object", default="cup")
     parser.add_argument("--region", default="handle")
@@ -511,7 +511,7 @@ def main():
     if not math.isfinite(args.seconds) or not 1 <= args.seconds <= 60:
         parser.error("--seconds must be between 1 and 60")
     hub = Hub()
-    link = DeviceLink(args.port)
+    link = create_link(parser, args)
     runtime = DeviceDashboardRuntime(hub, Session(hub.publish), device=link, db=":memory:")
     link.start()
     runtime.open()

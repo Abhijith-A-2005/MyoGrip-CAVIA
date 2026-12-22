@@ -13,6 +13,7 @@ dependencies = []
 vision = ["ultralytics", "opencv-python", "numpy", "python-dotenv"]
 dashboard = ["fastapi", "uvicorn[standard]"]
 device = ["pyserial"]
+ble = ["bleak>=1,<3"]
 sim = ["pygame-ce"]
 dev = ["pytest", "httpx2"]
 
