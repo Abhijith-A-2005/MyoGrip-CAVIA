@@ -595,6 +595,15 @@ def test_trial_cannot_start_while_the_board_is_in_a_grip(rt):
     rt.test.board.emit(state="FULL", menu_ready=1, active=-1, progress=0, gesture="HE",
                        gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1)
     rt.tick(0)
+    for control in ({"action": "start_trial"},
+                    {"action": "set_session", "participant": "P01", "condition": "C1_MANUAL"}):
+        rt.control(control)
+        rt.tick(0)
+        assert "once more to go Home" in logged(rt, "control_rejected")[-1]["reason"]
+    assert not rt.session.state.trial_active and rt.session.state.condition == "C3_ADAPTIVE"
+    rt.test.board.emit(state="HOME", loaded=0, menu_id=0, adaptive_count=0, full_count=0, full=[0, 0, 0, 0],
+                       gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
     rt.control({"action": "start_trial"})
     rt.tick(0)
     assert rt.session.state.trial_active

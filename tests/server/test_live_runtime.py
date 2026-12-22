@@ -279,7 +279,7 @@ def test_switching_user_in_a_menu_clears_it_but_not_after_confirmation(rt):
     rt.control({"action": "set_session", "participant": "P03", "condition": "C3_ADAPTIVE"})
     step(rt)
     assert rt.app.user == "P02"
-    assert "before confirming" in hub.last("notice")["message"]
+    assert "Open the hand first" in hub.last("notice")["message"]
 
 
 def test_log_records_mark_the_rest_window(rt):
@@ -426,3 +426,29 @@ def test_trial_cannot_start_while_the_hand_is_in_a_grip(rt):
     rt.control({"action": "start_trial"})
     step(rt)
     assert rt.session.state.trial_active and rt.session.state.trial == 1
+
+
+def test_after_a_grip_the_next_step_waits_for_home_and_says_so(rt):
+    def last_reason():
+        lines = [json.loads(line) for line in rt.test["log"].getvalue().splitlines()]
+        return [r["data"]["reason"] for r in lines if r["type"] == "control_rejected"][-1]
+
+    manual = {"action": "set_session", "participant": "P01", "condition": "C1_MANUAL"}
+    lock(rt)
+    press(rt, "a", hold=0.3)
+    rt.control(manual)
+    step(rt)
+    assert "Open the hand first" in last_reason()
+    press(rt, "e")
+    step(rt, n=60)
+    assert rt.app.fsm.state.value == "FULL"          # the old Full Menu; the camera is still paused
+    for control in ({"action": "start_trial"}, manual):
+        rt.control(control)
+        step(rt)
+        assert "once more to go Home" in last_reason()
+    assert not rt.session.state.trial_active and rt.session.state.condition == "C3_ADAPTIVE"
+    press(rt, "e")
+    use(rt, "C1_MANUAL")
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert rt.session.state.trial_active

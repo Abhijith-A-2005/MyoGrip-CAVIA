@@ -24,7 +24,7 @@ from cavia.runtime.controller import LiveSimApp
 from keyboard_sim.fsm.machine import ACTUATION_STATES
 
 from .hub import Hub
-from .session import HAND_BUSY, Session, participant_id
+from .session import HAND_BUSY, NOT_HOME, Session, participant_id
 from .vision_feed import VisionFeed
 
 log = logging.getLogger(__name__)
@@ -217,9 +217,14 @@ class DashboardRuntime:
 
     def _apply_control(self, data: dict) -> None:
         try:
+            if data.get("action") in {"set_session", "start_trial"}:
+                if self.app.fsm.state in ACTUATION_STATES:
+                    raise ValueError(HAND_BUSY)
+                if self.app.frozen and not self.app.manual:
+                    raise ValueError(NOT_HOME)
             if data.get("action") == "set_session":
                 if not self.app.can_set_user():
-                    raise ValueError("Change the session before confirming a grip, with all keys released")
+                    raise ValueError("Release all keys, then change the session")
                 self.session.control(data)
                 self.app.set_user(self.session.state.participant, Condition(self.session.state.condition))
                 self._store.add_user(self.app.user)
@@ -231,8 +236,6 @@ class DashboardRuntime:
                 self._store.add_user(user)
                 self.audit("user_added", user=user)
                 self._publish_users()
-            elif data.get("action") == "start_trial" and self.app.fsm.state in ACTUATION_STATES:
-                raise ValueError(HAND_BUSY)
             else:
                 self.session.control(data)
         except ValueError as err:

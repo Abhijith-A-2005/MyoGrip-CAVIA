@@ -39,8 +39,10 @@ class SessionState:
     rest_active: bool = False
 
 
-# A trial that starts inside a grip has no menu to choose from, so it could never be measured.
-HAND_BUSY = "Open the hand first: press E (hard extension) on its own, then start the trial"
+# A trial that starts inside a grip, or in the Full Menu left over from one, never gets a new
+# camera menu, so it could not be measured. Session changes wait for the same moment.
+HAND_BUSY = "Open the hand first: press E (hard extension) on its own, then try again"
+NOT_HOME = "The last grip is finished: press E (hard extension) once more to go Home, then try again"
 
 
 class Session:

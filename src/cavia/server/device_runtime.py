@@ -15,7 +15,7 @@ from cavia.arbitration.engine import ArbitrationEngine
 from cavia.arbitration.preferences import PreferenceStore
 from cavia.core.contracts import Condition
 from .device_link import GRIPS, keyboard_line, menu_line, next_keyboard_session
-from .session import HAND_BUSY, participant_id
+from .session import HAND_BUSY, NOT_HOME, participant_id
 
 log = logging.getLogger(__name__)
 MENU_STATES = {"HOME", "ADAPTIVE", "FULL"}
@@ -181,6 +181,13 @@ class DeviceDashboardRuntime:
     def manual(self):
         """Manual cycling (C1): no vision, the Full Menu is always there."""
         return self.session.state.condition == Condition.C1_MANUAL.value
+
+    def _require_released_grip(self):
+        """Trials and session changes wait until the last grip is over and the board is Home."""
+        if self.snapshot is not None and self.snapshot["state"] in ACTUATION:
+            raise ValueError(HAND_BUSY)
+        if self.frozen and not self.manual:
+            raise ValueError(NOT_HOME)
 
     def apply_session(self):
         """Start over for the session's participant and condition."""
@@ -501,9 +508,10 @@ class DeviceDashboardRuntime:
                         raise ValueError("Calibrate at firmware HOME with keys released")
                     self.device.send(command + "\n")
                 elif action == "set_session":
+                    self._require_released_grip()
                     if (not self.keyboard_ready() or self.snapshot["state"] not in MENU_STATES
-                            or (self.frozen and not self.manual) or not self.snapshot["menu_ready"] or self.keyboard_mask):
-                        raise ValueError("Change participant before confirming a grip, while resting with keys released")
+                            or not self.snapshot["menu_ready"] or self.keyboard_mask):
+                        raise ValueError("Change the session while resting, with all keys released")
                     participant_id(data.get("participant"))
                     self.session.control(data)
                     self.apply_session()
@@ -517,10 +525,9 @@ class DeviceDashboardRuntime:
                     self._publish_users()
                 elif action == "start_trial" and self._await_home:
                     raise ValueError("Go Home first (hard extension or E): the hand still shows the last condition's menu")
-                elif (action == "start_trial" and self.snapshot is not None
-                        and self.snapshot["state"] not in MENU_STATES):
-                    raise ValueError(HAND_BUSY)
                 else:
+                    if action == "start_trial":
+                        self._require_released_grip()
                     self.session.control(data)
         except ValueError as exc:
             self.audit("control_rejected", action=data.get("action") if kind == "control" else kind,
