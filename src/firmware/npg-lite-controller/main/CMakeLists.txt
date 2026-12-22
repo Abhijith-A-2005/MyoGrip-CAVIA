@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "src/gap.c"
         "src/gatt.c"
+        "src/myogrip_ble.c"
         "src/led_strip_encoder.c"
         "src/neopixel.c"
         "src/myogrip_fsm.c"

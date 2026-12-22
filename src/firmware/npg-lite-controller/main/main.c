@@ -21,6 +21,7 @@
 #include "myogrip_selftest.h"
 #include "myogrip_live.h"
 #include "myogrip_wire.h"
+#include "myogrip_ble.h"
 #include "myogrip_keyboard.h"
 #include "esp_timer.h"
 #include "esp_random.h"
@@ -213,6 +214,7 @@ static bool IRAM_ATTR conv_done_cb(adc_continuous_handle_t handle,
 adc_continuous_handle_t adc_handle = NULL;
 
 static void on_stack_reset(int reason) {
+  mg_ble_disconnect();
   /* On reset, print reset reason to console */
   ESP_LOGI(TAG, "nimble stack reset, reset reason: %d", reason);
 }
@@ -224,6 +226,12 @@ static void on_stack_sync(void) {
 
 static void nimble_host_config_init(void) {
   /* Set host callbacks */
+  ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
+  ble_hs_cfg.sm_bonding = 1;
+  ble_hs_cfg.sm_mitm = 1;
+  ble_hs_cfg.sm_sc = 1;
+  ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  ble_hs_cfg.sm_their_key_dist = ble_hs_cfg.sm_our_key_dist;
   ble_hs_cfg.reset_cb = on_stack_reset;
   ble_hs_cfg.sync_cb = on_stack_sync;
   ble_hs_cfg.gatts_register_cb = gatt_svr_register_cb;
@@ -340,6 +348,7 @@ static bool battery_check(int battery_reading) {
   if (percent < 5) {
     // To Do: change to heartbeat
     set_pixel(5, RED, 10);
+    mg_ble_disconnect();
     nimble_port_stop(); // stop ble
     adc_continuous_stop(adc_handle);
     ESP_LOGE("NPG-IDF", "Low Battery, please charge device before use");
@@ -430,7 +439,7 @@ static void myogrip_publish(const myogrip_live_t *live, mg_keyboard_t *keys)
 {
   const mg_fsm_t *f = &live->fsm;
   mg_keyboard_expire(keys, (uint64_t)(esp_timer_get_time() / 1000));
-  ESP_LOGI("MYOGRIP_FSM",
+  MG_LOG(I, "MYOGRIP_FSM",
            "MGSTATE {\"v\":1,\"wire\":3,\"boot\":%lu,\"revision\":%lu,"
            "\"keyboard_wire\":2,\"keyboard_session\":%lu,\"keyboard_sequence\":%lu,"
            "\"keyboard_mask\":%u,\"keyboard_connected\":%u,"
@@ -496,6 +505,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
   myogrip_live_init(&live);
   mg_keyboard_t keyboard;
   mg_keyboard_init(&keyboard);
+  uint32_t keyboard_owner = 0;  /* USB is zero. BLE sessions use their epoch. */
 
   adc_conv_task_handle = xTaskGetCurrentTaskHandle();
   emg_signal_reset();
@@ -511,15 +521,24 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 
+    if (keyboard_owner && keyboard_owner != mg_ble_epoch()) {
+      mg_keyboard_invalidate(&keyboard);
+    }
     mg_command_t request;
     while (xQueueReceive(emg_command_queue, &request, 0) == pdPASS) {
+      if (request.ble_epoch && request.ble_epoch != mg_ble_epoch()) continue;
+      if (request.ble_epoch != keyboard_owner) {
+        mg_keyboard_expire(&keyboard, (uint64_t)(esp_timer_get_time() / 1000));
+        if (keyboard.connected) continue;
+      }
       char command = request.code;
       if (command == 'K') {
         bool accepted = request.boot == myogrip_boot &&
             mg_keyboard_receive(&keyboard, request.session, request.sequence,
                                 request.key_mask,
                                 (uint64_t)(esp_timer_get_time() / 1000));
-        ESP_LOGI("MYOGRIP_FSM",
+        if (accepted) keyboard_owner = request.ble_epoch;
+        MG_LOG(I, "MYOGRIP_FSM",
                  "MGKEYACK {\"boot\":%lu,\"session\":%lu,"
                  "\"sequence\":%lu,\"accepted\":%u}",
                  (unsigned long)myogrip_boot, (unsigned long)request.session,
@@ -529,7 +548,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
         bool accepted = !recovery_pending &&
             get_adc_pool_overflows() == handled_overflows &&
             myogrip_apply_menu(&live, &keyboard, &request);
-        ESP_LOGI("MYOGRIP_FSM",
+        MG_LOG(I, "MYOGRIP_FSM",
                  "MGACK {\"boot\":%lu,\"menu_id\":%lu,"
                  "\"accepted\":%u,\"revision\":%lu}",
                  (unsigned long)myogrip_boot,
@@ -538,7 +557,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
         /* Acknowledge the exact state before processing the next ADC frame. */
         myogrip_publish(&live, &keyboard);
       } else if (command == 'm') {
-        ESP_LOGI("MYOGRIP_FSM", "DEMO MENU: %s",
+        MG_LOG(I, "MYOGRIP_FSM", "DEMO MENU: %s",
                  myogrip_live_demo_menu(&live) ? "loaded" :
                  "ignored; validate calibration, rest, and return HOME first");
       } else {
@@ -674,11 +693,11 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
               emg_episode_update(activity, &episode_result);
 
           if (episode_event == EMG_EPISODE_BEGIN) {
-            ESP_LOGI("MYOGRIP_EMG",
+            MG_LOG(I, "MYOGRIP_EMG",
                      "EPISODE START %c",
                      episode_result.direction);
           } else if (episode_event == EMG_EPISODE_END) {
-            ESP_LOGI("MYOGRIP_EMG",
+            MG_LOG(I, "MYOGRIP_EMG",
                      "EPISODE END %c | span=%lu primary=%lu "
                      "opposite=%lu ambiguous=%lu (samples)",
                      episode_result.direction,
@@ -706,7 +725,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
               (uint64_t)(esp_timer_get_time() / 1000), activity, gesture);
 
           if (gesture != EMG_GESTURE_NONE) {
-            ESP_LOGI("MYOGRIP_EMG", "GESTURE %s",
+            MG_LOG(I, "MYOGRIP_EMG", "GESTURE %s",
                      emg_gesture_name(gesture));
           }
 
@@ -715,7 +734,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
             uint32_t sample_number =
                 samples_per_channel + (uint32_t)j + 1;
 
-            ESP_LOGI("MYOGRIP_EMG",
+            MG_LOG(I, "MYOGRIP_EMG",
                      "ACTIVITY %s -> %s | sample=%lu flex=%.1f ext=%.1f",
                      previous_activity != NULL
                          ? previous_activity : "START",
@@ -732,7 +751,7 @@ adc_conv_task(void *arg) { // changed signature to proper FreeRTOS prototype
             emg_log_samples = 0;
 
             if (ready) {
-              ESP_LOGI("MYOGRIP_EMG",
+              MG_LOG(I, "MYOGRIP_EMG",
                        "%s | RMS flex=%.1f, ext=%.1f, ch3=%.1f",
                        activity,
                        (double)emg_rms[0],
@@ -885,6 +904,10 @@ void app_main(void) {
   /* NimBLE host configuration initialization */
   nimble_host_config_init();
 
+  emg_command_queue = xQueueCreate(8, sizeof(mg_command_t));
+  ESP_ERROR_CHECK(emg_command_queue != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+
+  mg_ble_init(emg_command_queue);
   /* Start NimBLE host task thread and return */
   xTaskCreate(nimble_host_task, "NimBLE Host", 4 * 1024, NULL, 5, NULL);
 
@@ -897,9 +920,6 @@ void app_main(void) {
   esp_log_level_set("MYOGRIP_CAL", ESP_LOG_INFO);
 
   esp_log_level_set("MYOGRIP_FSM", ESP_LOG_INFO);
-
-  emg_command_queue = xQueueCreate(8, sizeof(mg_command_t));
-  ESP_ERROR_CHECK(emg_command_queue != NULL ? ESP_OK : ESP_ERR_NO_MEM);
 
   BaseType_t console_rc = xTaskCreate(
       emg_console_task, "emg_console", 3 * 1024, NULL, 2, NULL);

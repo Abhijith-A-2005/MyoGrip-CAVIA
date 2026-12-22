@@ -3,7 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include "esp_log.h"
+#include "myogrip_ble.h"
 
 static const char *TAG = "MYOGRIP_CAL";
 
@@ -57,7 +57,7 @@ void emg_calibration_reset(void)
 {
   thresholds_valid = false;
   if (active_capture >= 0) {
-    ESP_LOGW(TAG, "Capture aborted by acquisition gap");
+    MG_LOG(W, TAG, "Capture aborted by acquisition gap");
   }
 
   active_capture = -1;
@@ -122,7 +122,7 @@ static bool validate_calibration(void)
   thresholds_valid = false;
   for (int capture = 0; capture < 4; capture++) {
     if (!summaries[capture].valid) {
-      ESP_LOGW(TAG, "Missing capture: %s", names[capture]);
+      MG_LOG(W, TAG, "Missing capture: %s", names[capture]);
       return false;
     }
 
@@ -133,7 +133,7 @@ static bool validate_calibration(void)
 
       if (!isfinite(median) || !isfinite(p95) ||
           median < 0.0f || p95 < median) {
-        ESP_LOGE(TAG, "Invalid statistics: %s CH%u",
+        MG_LOG(E, TAG, "Invalid statistics: %s CH%u",
                  names[capture], ch + 1);
         return false;
       }
@@ -157,7 +157,7 @@ static bool validate_calibration(void)
 
     if (span[ch] < EMG_CAL_MIN_REFERENCE_SPAN ||
         reference[ch] < rest[ch] * EMG_CAL_MIN_REFERENCE_RATIO) {
-      ESP_LOGW(TAG,
+      MG_LOG(W, TAG,
                "Weak CH%u reference: rest_p95=%.1f reference=%.1f",
                ch + 1, (double)rest[ch], (double)reference[ch]);
       return false;
@@ -174,7 +174,7 @@ static bool validate_calibration(void)
 
   if (ext_during_flex * EMG_CAL_DOMINANCE_RATIO >= 1.0f ||
       flex_during_ext * EMG_CAL_DOMINANCE_RATIO >= 1.0f) {
-    ESP_LOGW(TAG,
+    MG_LOG(W, TAG,
              "Excessive normalized channel overlap: "
              "ext_during_flex=%.2f flex_during_ext=%.2f",
              (double)ext_during_flex, (double)flex_during_ext);
@@ -185,7 +185,7 @@ static bool validate_calibration(void)
   float high_ext_median = summaries[3].median[1];
 
   if (high_ext_median < normal_ext_p95 * EMG_CAL_MIN_HE_RATIO) {
-    ESP_LOGW(TAG,
+    MG_LOG(W, TAG,
              "Weak HE separation: normal_ext_p95=%.1f HE_median=%.1f",
              (double)normal_ext_p95, (double)high_ext_median);
     return false;
@@ -193,26 +193,26 @@ static bool validate_calibration(void)
 
   if (!derive_thresholds(rest, reference,
                          normal_ext_p95, high_ext_median)) {
-    ESP_LOGE(TAG, "Invalid derived thresholds; check configuration");
+    MG_LOG(E, TAG, "Invalid derived thresholds; check configuration");
     return false;
   }
 
-  ESP_LOGI(TAG, "Reference checks PASSED");
+  MG_LOG(I, TAG, "Reference checks PASSED");
 
-  ESP_LOGI(TAG,
+  MG_LOG(I, TAG,
            "Normalized overlap: ext_during_flex=%.2f "
            "flex_during_ext=%.2f",
            (double)ext_during_flex, (double)flex_during_ext);
 
-  ESP_LOGI(TAG, "Flexor thresholds: ON=%.1f OFF=%.1f",
+  MG_LOG(I, TAG, "Flexor thresholds: ON=%.1f OFF=%.1f",
            (double)thresholds.on[0],
            (double)thresholds.off[0]);
 
-  ESP_LOGI(TAG, "Extensor thresholds: ON=%.1f OFF=%.1f",
+  MG_LOG(I, TAG, "Extensor thresholds: ON=%.1f OFF=%.1f",
            (double)thresholds.on[1],
            (double)thresholds.off[1]);
 
-  ESP_LOGI(TAG, "High-extension threshold: %.1f",
+  MG_LOG(I, TAG, "High-extension threshold: %.1f",
            (double)thresholds.high_extension);
 
   return true;
@@ -221,7 +221,7 @@ static bool validate_calibration(void)
 void emg_calibration_command(char command)
 {
   if (command == '?') {
-    ESP_LOGI(TAG,
+    MG_LOG(I, TAG,
              "r=rest/new session, f=flexion, e=extension, "
              "h=high extension, v=validate, x=cancel");
     return;
@@ -230,9 +230,9 @@ void emg_calibration_command(char command)
   if (command == 'x') {
     thresholds_valid = false;
     if (active_capture >= 0) {
-      ESP_LOGI(TAG, "%s capture cancelled", names[active_capture]);
+      MG_LOG(I, TAG, "%s capture cancelled", names[active_capture]);
     } else {
-      ESP_LOGI(TAG, "No capture running");
+      MG_LOG(I, TAG, "No capture running");
     }
 
     active_capture = -1;
@@ -241,7 +241,7 @@ void emg_calibration_command(char command)
 
   if (command == 'v') {
     if (active_capture >= 0) {
-      ESP_LOGW(TAG, "Finish or cancel the current capture first");
+      MG_LOG(W, TAG, "Finish or cancel the current capture first");
     } else {
       (void)validate_calibration();
     }
@@ -254,7 +254,7 @@ void emg_calibration_command(char command)
   }
 
   if (active_capture >= 0) {
-    ESP_LOGW(TAG, "Capture busy; finish it or cancel with x");
+    MG_LOG(W, TAG, "Capture busy; finish it or cancel with x");
     return;
   }
 
@@ -262,7 +262,7 @@ void emg_calibration_command(char command)
     // A new rest capture starts a fresh calibration session.
     memset(summaries, 0, sizeof(summaries));
   } else if (!summaries[0].valid) {
-    ESP_LOGW(TAG, "Capture rest with r first");
+    MG_LOG(W, TAG, "Capture rest with r first");
     return;
   }
 
@@ -273,7 +273,7 @@ void emg_calibration_command(char command)
   decimation_count = 0;
   point_count = 0;
 
-  ESP_LOGI(TAG, "%s: prepare for 2 seconds", names[capture]);
+  MG_LOG(I, TAG, "%s: prepare for 2 seconds", names[capture]);
 }
 
 static void finish_capture(void)
@@ -300,11 +300,11 @@ static void finish_capture(void)
 
   summary->valid = true;
 
-  ESP_LOGI(TAG, "%s DONE: %u observations",
+  MG_LOG(I, TAG, "%s DONE: %u observations",
            names[active_capture], point_count);
 
   for (unsigned ch = 0; ch < EMG_CHANNEL_COUNT; ch++) {
-    ESP_LOGI(TAG, "CH%u median=%.1f p95=%.1f",
+    MG_LOG(I, TAG, "CH%u median=%.1f p95=%.1f",
              ch + 1,
              (double)summary->median[ch],
              (double)summary->p95[ch]);
@@ -322,7 +322,7 @@ void emg_calibration_process(
 
   for (unsigned ch = 0; ch < EMG_CHANNEL_COUNT; ch++) {
     if (!isfinite(rms[ch]) || rms[ch] < 0.0f) {
-      ESP_LOGE(TAG, "Invalid RMS; capture cancelled");
+      MG_LOG(E, TAG, "Invalid RMS; capture cancelled");
       active_capture = -1;
       return;
     }
@@ -332,7 +332,7 @@ void emg_calibration_process(
     preparation_left--;
 
     if (preparation_left == 0) {
-      ESP_LOGI(TAG, "%s: CAPTURE NOW, hold for 4 seconds",
+      MG_LOG(I, TAG, "%s: CAPTURE NOW, hold for 4 seconds",
                names[active_capture]);
     }
     return;

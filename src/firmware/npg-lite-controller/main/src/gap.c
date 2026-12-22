@@ -25,6 +25,8 @@
 #include "gap.h"
 #include "common.h"
 #include "gatt.h"
+#include "myogrip_ble.h"
+#include "esp_random.h"
 #include "neopixel.h"
 #include <stdint.h>
 
@@ -147,7 +149,16 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
       start_advertising();
     }
     return rc;
+  case BLE_GAP_EVENT_PASSKEY_ACTION:
+    if (event->passkey.params.action == BLE_SM_IOACT_DISP) {
+      struct ble_sm_io io = {.action = BLE_SM_IOACT_DISP,
+                             .passkey = esp_random() % 1000000};
+      printf("CAVIA pairing passkey %06lu\n", (unsigned long)io.passkey);
+      return ble_sm_inject_io(event->passkey.conn_handle, &io);
+    }
+    return 0;
   case BLE_GAP_EVENT_DISCONNECT:
+    mg_ble_disconnect();
     set_pixel(0, RED, 10);
     ESP_LOGI(TAG, "Disconnected. Reason: %d", event->disconnect.reason);
     streaming = false; // Stop streaming when disconnected
@@ -159,6 +170,9 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
     start_advertising();
     return rc;
   case BLE_GAP_EVENT_SUBSCRIBE:
+    if (event->subscribe.attr_handle == mg_ble_handle) {
+      mg_ble_subscribe(event->subscribe.conn_handle, event->subscribe.cur_notify);
+    }
     if (event->subscribe.attr_handle == data_char_handle) {
       ESP_LOGI(TAG, "Data Characteristic Subscribe: Notify=%d, Indicate=%d",
                event->subscribe.cur_notify, event->subscribe.cur_indicate);
