@@ -436,3 +436,63 @@ def test_board_mode_refreshes_user_counts_after_real_emg_learning(rt):
     rt.tick(0)
     profile = rt.test.hub.latest("users")["users"][0]
     assert profile["selections"] == 1 and profile["accepted"] == 1
+
+
+def logged(rt, kind):
+    records = map(json.loads, rt.test.audit.getvalue().splitlines())
+    return [record["data"] for record in records if record["type"] == kind]
+
+
+def test_log_carries_the_full_selection_for_the_evaluation(rt):
+    prepare_menu(rt)
+    confirm(rt)
+    interaction = rt.pending_selection
+    rt.test.board.emit(samples=rt.snapshot["samples"] + 500, progress=0.3)
+    rt.tick(0)
+    rt.key("d", True)
+    rt.tick(0)
+    assert logged(rt, "confirmed")[0]["interaction_id"] == interaction
+    updates = [data["selection"] for data in logged(rt, "preference_update")]
+    assert [u["status"] for u in updates] == ["accepted", "cancelled"]
+    assert {u["interaction_id"] for u in updates} == {interaction}
+    assert updates[0]["from_full_menu"] == 0 and updates[0]["compatible"] == 1
+
+
+def test_rest_log_says_whether_the_board_could_detect_gestures(rt):
+    rt.session._audit = rt.audit          # wired the same way in cavia.server.__main__
+    ready(rt)
+    rt.control({"action": "start_rest"})
+    rt.tick(0)
+    rt.test.board.emit(armed=0)
+    rt.tick(0)
+    rt.control({"action": "end_rest"})
+    rt.tick(0)
+    assert logged(rt, "rest_start")[0]["emg_armed"] is True
+    assert logged(rt, "rest_end")[0]["emg_armed"] is False
+
+
+def test_board_session_log_gives_real_command_counts(rt):
+    from cavia.eval.loader import session_metadata
+    from cavia.eval.trials import segment_trials
+
+    rt.session._audit = rt.audit
+    ready(rt)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    lock(rt)
+    acknowledge(rt)
+    rt.test.clock.now += 0.1
+    rt.test.board.emit(selected=1, gesture="SF", gesture_seq=1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    confirm(rt)
+    rt.test.board.emit(samples=rt.snapshot["samples"] + 500, progress=0.3)
+    rt.tick(0)
+    rt.control({"action": "end_trial", "grasp_success": True})
+    rt.tick(0)
+    records = [{**json.loads(line), "_source_file": "log.jsonl", "_line": i}
+               for i, line in enumerate(rt.test.audit.getvalue().splitlines())]
+    trials, _ = segment_trials(records, session_metadata(records))
+    assert trials[0]["status"] == "valid"
+    assert trials[0]["commands"] == 2 and trials[0]["nav_commands"] == 1
+    assert trials[0]["first_option_accepted"] is False
+    assert trials[0]["selection_status"] == "accepted" and trials[0]["from_full_menu"] is False

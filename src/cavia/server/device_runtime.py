@@ -64,6 +64,10 @@ class DeviceDashboardRuntime:
         self.log_name = Path(getattr(log_file, "name", self.epoch)).stem
 
     def audit(self, event_type, **data):
+        if event_type in {"rest_start", "rest_end"}:
+            # A quiet rest means zero false activations only if gestures could be detected.
+            data["emg_armed"] = bool(self.snapshot and self.snapshot["armed"]
+                                     and self.device.status()["status"] == "connected")
         if event_type == "preference_update":
             self._users_dirty = True
         if self.log_file is not None:
@@ -203,17 +207,17 @@ class DeviceDashboardRuntime:
 
     def _cancel_selection(self, reason):
         if self.pending_selection is not None:
-            self.engine.finish(self.pending_selection, "cancelled")
+            selection = self.engine.finish(self.pending_selection, "cancelled")
             self.audit("preference_update", interaction=self.pending_selection,
-                       outcome="cancelled", reason=reason)
+                       outcome="cancelled", reason=reason, selection=selection)
         self.pending_selection = self._selection = None
 
     def _keyboard_assisted(self):
         self.menu_keyboard_used = True
         if self.latest_selection is not None:
-            self.engine.finish(self.latest_selection, "cancelled")
+            selection = self.engine.finish(self.latest_selection, "cancelled")
             self.audit("preference_update", interaction=self.latest_selection,
-                       outcome="cancelled", reason="keyboard-assisted interaction")
+                       outcome="cancelled", reason="keyboard-assisted interaction", selection=selection)
             self.latest_selection = None
             self.pending_selection = self._selection = None
 
@@ -264,13 +268,14 @@ class DeviceDashboardRuntime:
             self._cancel_selection("new confirmation")
             self.latest_selection = None
             self._menu_kind = old["state"] if old["menu_id"] == packet["menu_id"] else None
-            self.audit("confirmed", menu_id=packet["menu_id"], grip=GRIPS[packet["active"]],
-                       source=packet["gesture_source"])
-            if (fresh and gesture_delta == 1 and packet["gesture"] == "LF"
+            learnable = (fresh and gesture_delta == 1 and packet["gesture"] == "LF"
                     and packet["gesture_source"] == "device" and not self.menu_keyboard_used
                     and packet["menu_id"] in self.accepted_menus and decision is not None
-                    and self._menu_kind is not None):
-                interaction = f"usb-{self.epoch}-{packet['boot']}-{packet['gesture_seq']}"
+                    and self._menu_kind is not None)
+            interaction = f"usb-{self.epoch}-{packet['boot']}-{packet['gesture_seq']}" if learnable else None
+            self.audit("confirmed", menu_id=packet["menu_id"], grip=GRIPS[packet["active"]],
+                       source=packet["gesture_source"], interaction_id=interaction)
+            if learnable:
                 self.engine.confirm(packet["menu_id"], GRIPS[packet["active"]], interaction,
                                     from_full_menu=self._menu_kind == "FULL")
                 self.pending_selection = self.latest_selection = interaction
@@ -286,8 +291,9 @@ class DeviceDashboardRuntime:
                 selection["max_progress"] = max(selection["max_progress"], packet["progress"])
                 elapsed = (packet["samples"] - selection["samples"]) & 0xFFFFFFFF
                 if PREFERENCE_SAMPLES <= elapsed < 0x80000000 and selection["max_progress"] >= 0.2:
-                    self.engine.finish(self.pending_selection, "accepted")
-                    self.audit("preference_update", interaction=self.pending_selection, outcome="accepted")
+                    accepted = self.engine.finish(self.pending_selection, "accepted")
+                    self.audit("preference_update", interaction=self.pending_selection, outcome="accepted",
+                               selection=accepted)
                     self.pending_selection = self._selection = None
 
         self.snapshot = packet

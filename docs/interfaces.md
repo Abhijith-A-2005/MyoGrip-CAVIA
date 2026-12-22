@@ -112,7 +112,14 @@ rest_end, note}` (the live runtime adds more, e.g. `key_down`, `confirmed`, `sta
 instructed task; the four task fields are `null` for a free trial without a task);
 `trial_end.data` holds `{"trial", "grasp_success": bool, "notes": str}` (experimenter-marked).
 `rest_start.data` holds `{"rest"}` and `rest_end.data` `{"rest", "duration_s"}`: an instructed rest with
-the hand relaxed, for counting false activations. A rest never overlaps a trial.
+the hand relaxed, for counting false activations. A rest never overlaps a trial. With the board, both also
+hold `emg_armed`: whether it could detect gestures at that moment. A quiet rest counts as zero false
+activations only when it is true at both ends.
+`confirmed.data.interaction_id` identifies the selection (`null` when the board selection is not learned), and
+`preference_update.data.selection` is the stored selection, from the keyboard and the board alike. The last
+update for an `interaction_id` wins, since an accepted selection can still be cancelled.
+Gestures are logged as `key_down` from the keyboard and as `emg` from the board. Both controllers write to one
+file and number menus separately, so match `menu_id` together with `data.controller`.
 
 Vision records may be decimated to state changes only to keep logs small.
 
