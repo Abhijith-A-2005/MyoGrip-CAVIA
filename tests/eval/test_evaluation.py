@@ -676,3 +676,38 @@ def test_pipeline_compares_manual_with_adaptive(tmp_path):
     assert manual["commands"]["mean"] == 2.0
     assert manual["override_rate"]["mean"] is None and manual["first_option_acceptance_rate"]["mean"] is None
     assert [p["condition"] for p in results["participants"]] == ["C1_MANUAL", "C3_ADAPTIVE"]
+
+
+@pytest.fixture(scope="module")
+def drawn(tmp_path_factory):
+    """The finished figures of a small study with Manual and Adaptive trials."""
+    from cavia.eval import figures
+
+    folder = tmp_path_factory.mktemp("figures")
+    kept, save = {}, figures._save
+
+    def keep(fig, out, name):
+        save(fig, out, name)
+        kept[name] = fig
+
+    records = [*manual_trial(0, 1), *manual_trial(20, 2), *run_trial(40, 3), *run_trial(60, 4)]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(figures, "_save", keep)
+        run_pipeline(write_log(folder / "in", records), folder / "out")
+    return kept
+
+
+@pytest.mark.parametrize("name", ["F3_error_acceptance", "F6_policy_share", "F8_menu_overrides"])
+def test_figure_text_never_covers_the_bars(drawn, name):
+    ax = drawn[name].axes[0]
+    boxes = [ax.get_legend().get_window_extent(), *(text.get_window_extent() for text in ax.texts)]
+    assert ax.patches and not any(box.overlaps(bar.get_window_extent())
+                                  for box in boxes for bar in ax.patches if bar.get_height() > 0)
+    assert not any(box.overlaps(ax.get_window_extent()) for box in boxes)
+
+
+def test_full_menu_figure_leaves_manual_out(drawn):
+    # Manual has only the Full Menu, so its 100% would read as rejected suggestions.
+    ax = drawn["F8_menu_overrides"].axes[0]
+    assert [label.get_text().split("\n")[0] for label in ax.get_xticklabels()] == ["Static", "Adaptive"]
+    assert "Manual" in ax.get_xlabel()
