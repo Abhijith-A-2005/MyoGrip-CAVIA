@@ -228,7 +228,8 @@ Server: `src/cavia/server/` (`python -m cavia.server`). Client: `src/dashboard/`
 
 Endpoints: `ws://<host>:8000/ws` (state), `http://<host>:8000/video` (MJPEG of the raw camera frame;
 the dashboard draws its own overlays; 503 until the first frame, and the stream ends after 5 s without
-a new frame), `http://<host>:8000/api/history?user=<id>` (one user's selection history, below), and the
+a new frame), `http://<host>:8000/api/history?user=<id>` (one user's selection history, below),
+`http://<host>:8000/api/evaluation` (study results, below), and the
 built UI from `src/dashboard/web/dist/`. `system.camera.fps` and `latency_ms`
 (capture to server) come from the frame stream when it is flowing; `latency_ms` 0 means not measured.
 
@@ -319,7 +320,12 @@ cannot start during a rest, a rest cannot start during a trial, and the session 
                  "instructed": false, "status": "accepted", "grasp_success": null}]}
 ```
 
-`selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
+`GET /api/evaluation` returns the `results.json` of `python -m cavia.eval`, computed from every log in the
+`--log-dir` folder: `conditions` (mean and SD across participants, per metric), `participants` (each one's means
+per condition) and `adaptation` (means per Adaptive trial index). It is recomputed when a trial or rest ends, and
+writes no files. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
+
+In `/api/history`, `selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
 1-based position in the Adaptive Menu (null when chosen from the Full Menu). `preferences` counts
 accepted, compatible, non-instructed selections per object and region: the counts that rank the menu.
 

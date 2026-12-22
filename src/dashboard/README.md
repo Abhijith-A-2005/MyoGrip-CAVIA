@@ -149,7 +149,9 @@ is ignored as `INVALID`, `A` and `D` together stop the hand, and losing window f
 
 - `#/` Live dashboard
 - `#/history` Selection history per user
-- `#/evaluation` Evaluation (shell; filled in after the pilot)
+- `#/evaluation` Evaluation: results from every log in `--log-dir`, updated when a trial or rest ends. Needs
+  `pip install -e ".[eval]"`. Use a separate `--log-dir` for the study, so test sessions stay out of the results.
+  Questionnaire scores are not on the page yet; score them with `python -m cavia.eval --questionnaires`.
 
 Hash routes, so the backend serves only `index.html` and never needs SPA fallback rules.
 

@@ -202,3 +202,20 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---- cells and figures with data ---- */
+.rt-cell[data-value] {
+  font-size: 17px;
+  color: var(--ivory);
+  white-space: nowrap;
+}
+
+.ghost > .ghost-title {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.ghost > .ghost-wait {
+  display: block;
+  margin-top: 8px;
+}
