@@ -155,11 +155,12 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 elif r.get("type") == "confirmed":
                     confirmations.append(r)
             # A menu already showing at Start trial counts from the start of the trial. One the
-            # previous trial used up counts only if this trial chooses from it again.
+            # previous trial used up counts only if this trial chooses from it again. In C1 it always counts:
+            # there is no new camera menu to wait for, so the user starts from it even after going Back.
             chosen = _data(confirmations[0]) if confirmations else {}
             showing = [(_menu_payload(m["record"]), _data(m["record"]).get("controller"), m["used"]) for m in active["on_screen"]]
             menus = [(t_start, payload, controller) for payload, controller, used in showing
-                     if not used or (_menu_id(payload), controller) == (chosen.get("menu_id"), chosen.get("controller"))] + menus
+                     if not used or condition == "C1_MANUAL" or (_menu_id(payload), controller) == (chosen.get("menu_id"), chosen.get("controller"))] + menus
             confirmations = [r for r in confirmations
                              if _had_menu(menus, r["ts"], _data(r).get("controller"))]
             first_confirm = confirmations[0] if confirmations else None
@@ -223,7 +224,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                     for r in in_trial
                 )
             corrected = (len(all_confirms) > 1 and used_back_to_reselect and target is not None
-                         and first_grip != target)
+                         and first_grip != target and final_grip == target)
             incorrect = (first_grip != target) if target is not None and status == "valid" else None
 
             navigation_before_confirm = any(k in {"w", "s", "d"} for k in keys)

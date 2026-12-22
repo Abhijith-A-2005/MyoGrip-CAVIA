@@ -731,3 +731,64 @@ def test_manual_trial_without_a_grip_is_not_blamed_on_the_camera():
                    r(1, "key_down", {"key": "a"}),
                    r(5, "trial_end", {"trial": 1, "grasp_success": True})])[0][0]
     assert row["status"] == "no_confirm"
+
+
+def test_manual_trial_counts_everything_before_a_back():
+    # In C1 the leftover Full Menu is the menu: going Back in a later trial must not restart the count.
+    def r(ts, kind, data, trial):
+        return rec(ts, kind, data, trial=trial, condition="C1_MANUAL")
+
+    def one(t, number, shown, after_back):
+        full = {"policy": "FULL_MENU", "items": []}
+        opened = [r(t - 1, "menu", {"menu_id": shown, **full}, None)] if number == 1 else []
+        return opened + [
+            r(t, "trial_start", {"trial": number, "target_grip": "LATERAL", "practice": False}, number),
+            r(t + 1, "key_down", {"key": "s"}, number), r(t + 2, "key_down", {"key": "e"}, number),
+            r(t + 2, "menu", {"menu_id": after_back, **full}, number),
+            r(t + 3, "key_down", {"key": "w"}, number), r(t + 4, "key_down", {"key": "a"}, number),
+            r(t + 4, "confirmed", {"menu_id": after_back, "grip": "LATERAL"}, number),
+            r(t + 6, "trial_end", {"trial": number, "grasp_success": True}, None)]
+
+    rows, _ = process(one(1, 1, 1, 2) + one(11, 2, 2, 3))
+    assert [(row["commands"], row["selection_time_s"]) for row in rows] == [(4, 4.0), (4, 4.0)]
+
+
+def test_copied_log_is_not_counted_twice(tmp_path):
+    log = "".join(json.dumps(r) + "\n" for r in basic_trial())
+    (tmp_path / "s1.jsonl").write_text(log, encoding="utf-8")
+    (tmp_path / "backup").mkdir()
+    (tmp_path / "backup" / "copy of s1.jsonl").write_text(log, encoding="utf-8")
+    records, report = load_sessions(tmp_path)
+    rows, _ = process(records)
+    assert [(row["status"], row["commands"]) for row in rows] == [("valid", 2)]
+    assert report["duplicate_records"] == len(basic_trial())
+    assert any("copy" in warning for warning in report["warnings"])
+
+
+def test_results_do_not_claim_that_only_adaptive_is_supported(tmp_path):
+    (tmp_path / "s1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in basic_trial()), encoding="utf-8")
+    results = run_pipeline(tmp_path, tmp_path / "out", figures=False)["results"]
+    assert not any("C3_ADAPTIVE only" in caveat for caveat in results["caveats"])
+
+
+def test_effect_size_sign_follows_the_ranks_not_one_outlier():
+    # Adaptive is faster for 9 of 10 participants; one very slow trial set must not flip the sign.
+    rows = []
+    for i in range(10):
+        c3 = 30.0 if i == 9 else 2.0 + i * 0.01
+        for condition, value in (("C1_MANUAL", 5.0 + i * 0.1), ("C2_STATIC", 4.0 + i * 0.05), ("C3_ADAPTIVE", c3)):
+            rows.append({"participant": f"P{i}", "condition": condition, "commands_mean": value,
+                         "selection_time_s_mean": value, "incorrect_rate": 0.0})
+    pairs = run_statistics(pd.DataFrame(rows))["primary_metrics"]["selection_time_s_mean"]["posthoc"]
+    pair = next(p for p in pairs if p["comparison"] == "C3_ADAPTIVE vs C2_STATIC")
+    assert pair["median_difference_a_minus_b"] < 0 and pair["effect_r"] < 0
+
+
+def test_changing_one_wrong_grip_for_another_is_not_a_correction():
+    records = basic_trial()[:4] + [
+        rec(3.0, "key_down", {"key": "a"}), rec(3.0, "confirmed", {"menu_id": 1, "grip": "POWER"}),
+        rec(3.5, "key_down", {"key": "e"}),
+        rec(4.0, "key_down", {"key": "a"}), rec(4.0, "confirmed", {"menu_id": 1, "grip": "PINCH"}),
+        rec(5.0, "trial_end", {"trial": 1, "grasp_success": False}, trial=None)]
+    row = process(records)[0][0]
+    assert (row["target_grip"], row["corrected"]) == ("TRIPOD", False)

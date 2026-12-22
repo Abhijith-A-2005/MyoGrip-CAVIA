@@ -140,3 +140,16 @@ def test_an_answer_sheet_before_the_first_trial_is_fine(tmp_path):
     results = EvaluationResults(tmp_path / "now.jsonl", lambda: None)()
     assert results["data_available"] is False
     assert "No trials for questionnaire row P01/C3_ADAPTIVE" in results["quality"]["questionnaire_issues"]
+
+
+def test_a_choice_settled_after_the_last_trial_updates_the_results(tmp_path):
+    pytest.importorskip("pandas")
+    log, session = tmp_path / "now.jsonl", {"trial": 1, "trial_active": False, "rest": 0, "rest_active": False}
+    records = trial(1, "P01")
+    records[3]["data"]["interaction_id"] = "i1"
+    append(log, records)
+    results = EvaluationResults(log, lambda: session)
+    assert results() is results()
+    append(log, [{**records[-1], "ts": 9.5, "type": "preference_update", "data": {"selection": {
+        "interaction_id": "i1", "grip": "POWER", "from_full_menu": True, "compatible": True, "status": "accepted"}}}])
+    assert adaptive(results())["metrics"]["full_menu_rate"]["mean"] == 1.0

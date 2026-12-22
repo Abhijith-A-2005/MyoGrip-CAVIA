@@ -29,10 +29,13 @@ def load_sessions(path: str | Path) -> tuple[list[dict[str, Any]], dict[str, Any
         "records_loaded": 0,
         "malformed_json_lines": 0,
         "invalid_records": 0,
+        "duplicate_records": 0,
         "warnings": [],
         "files": [],
     }
+    seen: dict[str, Path] = {}   # record text -> the file it came from; a copied log must not count twice
     for file in files:
+        copied_from: dict[Path, int] = {}
         file_report = {"file": str(file), "lines": 0, "loaded": 0, "malformed": 0, "invalid": 0}
         try:
             with file.open("r", encoding="utf-8") as stream:
@@ -68,6 +71,11 @@ def load_sessions(path: str | Path) -> tuple[list[dict[str, Any]], dict[str, Any
                         file_report["invalid"] += 1
                         report["warnings"].append(f"{file}:{line_number}: 'data' must be an object")
                         continue
+                    if record.get("session") and seen.setdefault(raw.strip(), file) != file:
+                        original = seen[raw.strip()]
+                        copied_from[original] = copied_from.get(original, 0) + 1
+                        report["duplicate_records"] += 1
+                        continue
                     rec = dict(record)
                     rec["ts"] = ts
                     rec["data"] = data
@@ -82,6 +90,8 @@ def load_sessions(path: str | Path) -> tuple[list[dict[str, Any]], dict[str, Any
         except OSError as exc:
             report["warnings"].append(f"{file}: could not read file ({exc})")
             continue
+        for original, count in copied_from.items():
+            report["warnings"].append(f"{file}: {count} records are a copy of {original} and were not counted again")
         report["files_read"] += 1
         report["files"].append(file_report)
     records.sort(key=lambda r: (str(r.get("session") or ""), r["ts"], r["_line"]))

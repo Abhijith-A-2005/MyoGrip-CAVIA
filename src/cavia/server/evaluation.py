@@ -14,8 +14,9 @@ QUESTIONNAIRES = "questionnaires.csv"
 class EvaluationResults:
     """`current` is this run's log and `session` returns the latest session state.
 
-    The current log grows with every vision change, but results move only when a trial or rest
-    ends, so that (or a change in another log or the questionnaires) is what triggers a new computation.
+    The current log grows with every vision change, but results move only when a trial or rest ends or
+    a choice is settled (which can be after the trial), so that (or a change in another log or the
+    questionnaires) is what triggers a new computation.
     """
 
     def __init__(self, current: Path, session: Callable[[], dict | None]):
@@ -28,10 +29,11 @@ class EvaluationResults:
     def _state(self) -> tuple:
         s = self.session() or {}
         finished = (s.get("trial", 0) - bool(s.get("trial_active")), s.get("rest", 0) - bool(s.get("rest_active")))
+        settled = self.current.read_bytes().count(b'"preference_update"') if self.current.is_file() else 0
         folder = self.current.parent
         others = tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size)
                        for p in sorted([*folder.glob("*.jsonl"), *folder.glob(QUESTIONNAIRES)]) if p != self.current)
-        return finished, others
+        return finished, settled, others
 
     def _questionnaires(self) -> tuple[Path | None, list[str]]:
         """The answers if they can be used, else what is wrong: a typing mistake must not hide the trials."""
