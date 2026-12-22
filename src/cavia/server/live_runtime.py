@@ -19,18 +19,16 @@ from typing import IO, Callable
 
 from cavia.arbitration.engine import ArbitrationEngine
 from cavia.arbitration.preferences import PreferenceStore
-from cavia.core.contracts import Activity, Condition
+from cavia.core.contracts import Activity, Condition, FsmState
 from cavia.runtime.controller import LiveSimApp
 from keyboard_sim.fsm.machine import ACTUATION_STATES
 
 from .hub import Hub
-from .session import Session, participant_id
+from .session import HAND_BUSY, MENU_USED, NOT_HOME, Session, participant_id
 from .vision_feed import VisionFeed
 
 log = logging.getLogger(__name__)
 
-# The arbitration engine implements Adaptive CAVIA only; C1/C2 need engine support first.
-LIVE_CONDITIONS = frozenset({Condition.C3_ADAPTIVE.value})
 FSM_MIN_INTERVAL = 1 / 30   # progress-only updates at most 30 times a second
 
 
@@ -122,6 +120,7 @@ class DashboardRuntime:
             clock=self.clock,
             audit=self.audit,
             detection_control=self.detection_control,
+            condition=Condition(self.session.state.condition),
         )
         fsm_on_event = self.app.fsm.on_event
 
@@ -218,13 +217,20 @@ class DashboardRuntime:
 
     def _apply_control(self, data: dict) -> None:
         try:
+            if data.get("action") in {"set_session", "start_trial"}:
+                if self.app.fsm.state in ACTUATION_STATES:
+                    raise ValueError(HAND_BUSY)
+                if self.app.frozen and not self.app.manual:
+                    raise ValueError(NOT_HOME)
+            if data.get("action") == "start_trial":
+                fsm = self.app.fsm
+                if fsm.selected or (fsm.state is FsmState.FULL and not self.app.manual):
+                    raise ValueError(MENU_USED)
             if data.get("action") == "set_session":
-                if data.get("condition") not in LIVE_CONDITIONS:
-                    raise ValueError("Live mode serves Adaptive CAVIA only (C1/C2 need engine support)")
                 if not self.app.can_set_user():
-                    raise ValueError("Change the session before confirming a grip, with all keys released")
+                    raise ValueError("Release all keys, then change the session")
                 self.session.control(data)
-                self.app.set_user(self.session.state.participant)
+                self.app.set_user(self.session.state.participant, Condition(self.session.state.condition))
                 self._store.add_user(self.app.user)
                 self._publish_users()
             elif data.get("action") == "add_user":

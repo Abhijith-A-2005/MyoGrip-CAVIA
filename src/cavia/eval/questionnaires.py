@@ -60,7 +60,7 @@ def load_and_score_questionnaires(path: str | Path) -> tuple[pd.DataFrame, list[
     source = Path(path)
     if not source.is_file():
         raise FileNotFoundError(f"Questionnaire CSV does not exist: {source}")
-    frame = pd.read_csv(source)
+    frame = pd.read_csv(source).dropna(how="all")     # spreadsheets often save blank rows
     missing = [key for key in KEYS if key not in frame.columns]
     if missing:
         raise ValueError("Questionnaire CSV missing required columns: " + ", ".join(missing))

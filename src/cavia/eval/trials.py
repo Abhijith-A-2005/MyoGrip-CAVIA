@@ -127,9 +127,10 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
 
     for session, session_records in by_session.items():
         session_records.sort(key=lambda r: (r["ts"], r.get("_line", 0)))
+        settled = [_selection_payload(r) for r in session_records if r.get("type") == "preference_update"]
         meta = metadata.get(session, {})
         started: dict[str, Any] = {}               # data of the latest session_start
-        on_screen: dict[Any, dict[str, Any]] = {}  # controller -> its menu that is still showing
+        on_screen: dict[Any, dict[str, Any]] = {}  # controller -> its menu that is still showing, and whether it was confirmed
         vision_locked = False
         active: dict[str, Any] | None = None
 
@@ -146,14 +147,20 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             t_end = end_record["ts"] if end_record else None
             end_ts = float(t_end) if t_end is not None else None
             in_trial = [r for r in tr_records if r["ts"] >= t_start and (end_ts is None or r["ts"] <= end_ts)]
-            # A menu already showing at Start trial counts from the start of the trial.
-            menus = [(t_start, _menu_payload(r), _data(r).get("controller")) for r in active["on_screen"]]
+            menus = []
             confirmations = []
             for r in in_trial:
                 if r.get("type") == "menu":
                     menus.append((r["ts"], _menu_payload(r), _data(r).get("controller")))
                 elif r.get("type") == "confirmed":
                     confirmations.append(r)
+            # A menu already showing at Start trial counts from the start of the trial. One the
+            # previous trial used up counts only if this trial chooses from it again. In C1 it always counts:
+            # there is no new camera menu to wait for, so the user starts from it even after going Back.
+            chosen = _data(confirmations[0]) if confirmations else {}
+            showing = [(_menu_payload(m["record"]), _data(m["record"]).get("controller"), m["used"]) for m in active["on_screen"]]
+            menus = [(t_start, payload, controller) for payload, controller, used in showing
+                     if not used or condition == "C1_MANUAL" or (_menu_id(payload), controller) == (chosen.get("menu_id"), chosen.get("controller"))] + menus
             confirmations = [r for r in confirmations
                              if _had_menu(menus, r["ts"], _data(r).get("controller"))]
             first_confirm = confirmations[0] if confirmations else None
@@ -168,7 +175,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 status = "aborted"
             elif first_confirm is not None and first_menu is not None:
                 status = "valid"
-            elif locked is None and first_menu is None:
+            elif locked is None and first_menu is None and condition != "C1_MANUAL":
                 status = "no_lock"
             else:
                 status = "no_confirm"
@@ -177,7 +184,8 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             t_confirm = first_confirm["ts"] if first_confirm else None
             selection_time = max(0.0, t_confirm - t_menu) if t_menu is not None and t_confirm is not None else None
             task_time = max(0.0, end_ts - t_start) if end_ts is not None else None
-            lock_time = 0.0 if active["locked"] else max(0.0, locked["ts"] - t_start) if locked else None
+            # Manual cycling has no camera step, so there is no lock to time.
+            lock_time = None if condition == "C1_MANUAL" else 0.0 if active["locked"] else max(0.0, locked["ts"] - t_start) if locked else None
 
             confirm_data = _data(first_confirm) if first_confirm else {}
             first_menu_id = confirm_data.get("menu_id")
@@ -216,7 +224,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                     for r in in_trial
                 )
             corrected = (len(all_confirms) > 1 and used_back_to_reselect and target is not None
-                         and first_grip != target)
+                         and first_grip != target and final_grip == target)
             incorrect = (first_grip != target) if target is not None and status == "valid" else None
 
             navigation_before_confirm = any(k in {"w", "s", "d"} for k in keys)
@@ -224,29 +232,28 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 first_grip == items[0] and not navigation_before_confirm
                 if status == "valid" and first_grip is not None and items else None
             )
-            target_in_menu = target in items if target is not None and confirmed_menu else None
+            target_in_menu = target in items if target is not None and items else None
             target_first = items[0] == target if target_in_menu is not None and items else None
             target_rank = items.index(target) + 1 if target is not None and target in items and confirmed_menu else None
 
-            selection_updates = []
-            for r in in_trial:
-                if r.get("type") == "preference_update":
-                    selection_updates.append((r, _selection_payload(r)))
-            matching_update = None
-            if selection_updates:
-                # Prefer an update whose interaction ID matches the first confirmation; otherwise match grip.
-                # The last one wins: an accepted selection can still be cancelled.
-                interaction_id = confirm_data.get("interaction_id")
-                matching_update = next(
-                    (s for _, s in reversed(selection_updates) if interaction_id and s.get("interaction_id") == interaction_id),
-                    None,
-                )
-                if matching_update is None:
-                    matching_update = next((s for _, s in selection_updates if str(s.get("grip", "")).upper() == (first_grip or "")), selection_updates[0][1])
+            # A choice is settled about 2 s after confirming, or when the grip is left, which can be after
+            # the trial has ended: match by interaction ID. The last update wins, as an accepted one can
+            # still be cancelled. Updates without an ID are matched by grip, within the trial only.
+            interaction_id = confirm_data.get("interaction_id")
+            in_time = [_selection_payload(r) for r in in_trial if r.get("type") == "preference_update"]
+            own = [u for u in in_time if interaction_id and u.get("interaction_id") == interaction_id]
+            unnamed = [u for u in in_time if not u.get("interaction_id")]
+            unnamed = [u for u in unnamed if str(u.get("grip", "")).upper() == (first_grip or "")] or unnamed
+            late = [u for u in settled if interaction_id and u.get("interaction_id") == interaction_id]
+            matching_update = own[-1] if own else late[-1] if late else unnamed[0] if unnamed else None
             from_full_menu = _as_bool(matching_update.get("from_full_menu")) if matching_update else None
             compatible = _as_bool(matching_update.get("compatible")) if matching_update else None
             selection_status = matching_update.get("status") if matching_update else None
-            override = (first_grip not in items) if first_grip is not None and confirmed_menu else None
+            if late and not own and selection_status == "cancelled":
+                selection_status = None   # the trial was already over: the user did not back out
+            # Without suggestions (always so in C1) there is nothing to fit or to override.
+            compatible = compatible if items else None
+            override = (first_grip not in items) if first_grip is not None and items else None
             grasp_success = _as_bool(end_data.get("grasp_success")) if end_record else None
             technical_fault, fault_reason = _has_technical_fault(in_trial)
             practice = bool(start_data.get("practice", False))
@@ -264,7 +271,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 "practice": practice, "status": status,
                 "t_lock_s": lock_time, "selection_time_s": selection_time, "task_time_s": task_time,
                 "commands": commands, "nav_commands": nav_commands, "full_opens": full_opens, "backs": backs,
-                "confirm_commands": confirms, "policy": policy, "menu_len": len(items) if confirmed_menu else None,
+                "confirm_commands": confirms, "policy": policy, "menu_len": len(items or menu_payload.get("full_menu") or []) if confirmed_menu else None,
                 "confidence_vision": confidence.get("vision"), "region_evidence_n": menu_payload.get("region_evidence_n", confidence.get("evidence_n")),
                 "target_in_menu": target_in_menu, "target_rank": target_rank, "target_first": target_first,
                 "confirmed_grip": first_grip, "final_grip": final_grip,
@@ -288,13 +295,15 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 if active is not None:
                     finish_trial(None, forced_aborted=True)
                 active = {"start": record, "records": [record], "identity": _identity(record, started, meta),
-                          "on_screen": list(on_screen.values()), "locked": vision_locked}
+                          "on_screen": [dict(m) for m in on_screen.values()], "locked": vision_locked}
             elif active is not None:
                 active["records"].append(record)
                 if kind == "trial_end":
                     finish_trial(record)
             if kind == "menu":
-                on_screen[data.get("controller")] = record
+                on_screen[data.get("controller")] = {"record": record, "used": False}
+            elif kind == "confirmed" and data.get("controller") in on_screen:
+                on_screen[data.get("controller")]["used"] = True
             elif kind in MENU_REMOVED:
                 on_screen.pop(data.get("controller"), None)
                 if kind == "vision_resumed":

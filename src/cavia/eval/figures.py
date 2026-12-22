@@ -31,6 +31,11 @@ def _save(fig, out: Path, name: str) -> None:
     plt.close(fig)
 
 
+def _legend_below(ax) -> None:
+    """Keep the legend off the bars: rates can fill the whole axis."""
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=4, fontsize=8, frameon=False)
+
+
 def _condition_values(frame: pd.DataFrame, metric: str) -> list[list[float]]:
     values = []
     for condition in ORDER:
@@ -106,7 +111,7 @@ def generate_figures(trials: pd.DataFrame, aggregate: pd.DataFrame, out_dir: str
         ax.set_ylim(0, 1)
         n_by_condition = {c: int(aggregate.loc[aggregate["condition"] == c, "participant"].nunique()) if not aggregate.empty else 0 for c in ORDER}
         ax.set_xticks(x, [f"{LABELS[c]}\nn={n_by_condition[c]}" for c in ORDER])
-        ax.legend()
+        _legend_below(ax)
         ax.grid(axis="y", alpha=0.25)
     _save(fig, out, "F3_error_acceptance")
     generated.append("F3_error_acceptance")
@@ -182,8 +187,8 @@ def generate_figures(trials: pd.DataFrame, aggregate: pd.DataFrame, out_dir: str
         ax.set_title("F6. Menu policy share over C3 trial bins")
         ax.set_ylabel("Share of menus")
         ax.set_ylim(0, 1)
-        ax.legend(fontsize=8)
-        ax.text(0.98, 0.98, f"n={c3['participant'].nunique()} participants", ha="right", va="top", transform=ax.transAxes, fontsize=8)
+        _legend_below(ax)
+        ax.set_xlabel(f"n={c3['participant'].nunique()} participants", fontsize=8)
         ax.grid(axis="y", alpha=0.2)
     _save(fig, out, "F6_policy_share")
     generated.append("F6_policy_share")
@@ -201,32 +206,36 @@ def generate_figures(trials: pd.DataFrame, aggregate: pd.DataFrame, out_dir: str
     generated.append("F7_questionnaires")
 
     fig, ax = plt.subplots(figsize=(8, 4.7))
+    # Manual has only the Full Menu, so its rate is always 100% and there is nothing to override.
+    suggesting = [c for c in ORDER if c != "C1_MANUAL"]
+    offered = aggregate[aggregate["condition"].isin(suggesting)] if "condition" in aggregate else aggregate
     names = ["full_menu_rate", "override_rate"]
     vals_by_metric = []
     for metric in names:
-        vals_by_metric.append([float(v) for v in aggregate[metric] if isinstance(v, (int, float, np.number)) and pd.notna(v)] if metric in aggregate else [])
+        vals_by_metric.append([float(v) for v in offered[metric] if isinstance(v, (int, float, np.number)) and pd.notna(v)] if metric in aggregate else [])
     if not any(vals_by_metric):
         _placeholder(ax, "F8. Full-menu use and override rates", "Rate")
     else:
-        x = np.arange(3)
+        x = np.arange(len(suggesting))
         width = 0.35
         for j, metric in enumerate(names):
             means = []
             errors = []
-            for cond in ORDER:
+            for cond in suggesting:
                 vals = [float(v) for v in aggregate.loc[aggregate["condition"] == cond, metric] if isinstance(v, (int, float, np.number)) and pd.notna(v)] if metric in aggregate else []
                 means.append(float(np.mean(vals)) if vals else np.nan)
                 errors.append(float(np.std(vals, ddof=1) / math.sqrt(len(vals))) if len(vals) > 1 else 0.0)
             ax.bar(x + (j - 0.5) * width, means, width, yerr=errors, capsize=3,
                    label=("Full-menu rate" if j == 0 else "Override rate"),
-                   color=[COLORS[c] for c in ORDER], alpha=0.82 if j == 0 else 0.5,
+                   color=[COLORS[c] for c in suggesting], alpha=0.82 if j == 0 else 0.5,
                    edgecolor="#333333", linewidth=0.4)
         ax.set_title("F8. Full-menu use and override rates")
         ax.set_ylabel("Rate")
         ax.set_ylim(0, 1)
-        n_by_condition = {c: int(aggregate.loc[aggregate["condition"] == c, "participant"].nunique()) if not aggregate.empty else 0 for c in ORDER}
-        ax.set_xticks(x, [f"{LABELS[c]}\nn={n_by_condition[c]}" for c in ORDER])
-        ax.legend()
+        n_by_condition = {c: int(aggregate.loc[aggregate["condition"] == c, "participant"].nunique()) if not aggregate.empty else 0 for c in suggesting}
+        ax.set_xticks(x, [f"{LABELS[c]}\nn={n_by_condition[c]}" for c in suggesting])
+        ax.set_xlabel("Manual is not shown: it has only the Full Menu and makes no suggestions", fontsize=8)
+        _legend_below(ax)
         ax.grid(axis="y", alpha=0.25)
     _save(fig, out, "F8_menu_overrides")
     generated.append("F8_menu_overrides")
