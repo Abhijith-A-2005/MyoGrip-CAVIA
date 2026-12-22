@@ -711,3 +711,13 @@ def test_full_menu_figure_leaves_manual_out(drawn):
     ax = drawn["F8_menu_overrides"].axes[0]
     assert [label.get_text().split("\n")[0] for label in ax.get_xticklabels()] == ["Static", "Adaptive"]
     assert "Manual" in ax.get_xlabel()
+
+
+def test_blank_spreadsheet_rows_are_not_participants(tmp_path):
+    from cavia.eval.questionnaires import load_and_score_questionnaires
+
+    path = write_questionnaire(tmp_path / "q.csv", "P01")
+    columns = path.read_text().splitlines()[0].count(",")
+    path.write_text(path.read_text().rstrip("\n") + "\n" + "," * columns + "\n")
+    scored, issues = load_and_score_questionnaires(path)
+    assert list(scored["participant"]) == ["P01"] and issues == []

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { axisTop, finishedRuns, formatMetric, pairedCommands } from "../src/state/evaluation.ts";
+import { axisTop, finishedRuns, formatMetric, pairedCommands, questionnaireNote } from "../src/state/evaluation.ts";
 
 // Rates arrive as 0-1: the mean and its spread are both shown in percent.
 assert.equal(formatMetric({ n: 4, mean: 0.8, sd: 0.1 }, "percent"), "80% ± 10");
@@ -24,4 +24,10 @@ assert.equal(finishedRuns(null), "0/0");
 const row = (participant: string, condition: string, commands: number | null) => ({ participant, condition, commands, selection_time_s: 1 });
 assert.deepEqual(pairedCommands([row("P01", "C3_ADAPTIVE", 1), row("P02", "C1_MANUAL", 4), row("P01", "C1_MANUAL", 3), row("P02", "C2_STATIC", null)]),
   [["P01", [{ condition: "C1_MANUAL", value: 3 }, { condition: "C3_ADAPTIVE", value: 1 }]]]);
+
+// A problem in the typed-in answers is shown, and the rest are counted.
+assert.equal(questionnaireNote(undefined), null);
+assert.equal(questionnaireNote([]), null);
+assert.equal(questionnaireNote(["row 2: missing sus_1"]), "Check questionnaires.csv: row 2: missing sus_1");
+assert.equal(questionnaireNote(["a", "b", "c"]), "Check questionnaires.csv: a (and 2 more)");
 console.log("Metric formatting, chart axes and reload trigger passed");

@@ -327,7 +327,9 @@ cannot start during a rest, a rest cannot start during a trial, and the session 
 `GET /api/evaluation` returns the `results.json` of `python -m cavia.eval`, computed from every log in the
 `--log-dir` folder: `conditions` (mean and SD across participants, per metric), `participants` (each one's means
 per condition) and `adaptation` (means per Adaptive trial index). It is recomputed when a trial or rest ends, and
-writes no files. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
+writes no files. Questionnaire scores come from `questionnaires.csv` in the same folder (columns as in
+`docs/questionnaires_template.csv`), read again when it changes. Problems in it are listed in
+`quality.questionnaire_issues`; an unreadable file or duplicate rows leave out the scores, never the trials. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
 
 In `/api/history`, `selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
 1-based position in the Adaptive Menu (null when chosen from the Full Menu). `preferences` counts

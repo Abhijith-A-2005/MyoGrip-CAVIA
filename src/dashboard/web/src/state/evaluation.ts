@@ -12,7 +12,15 @@ export type EvaluationResults = {
   conditions: Record<string, { available: boolean; metrics: Record<string, MetricValue> }>;
   participants: ParticipantRow[];
   adaptation: AdaptationRow[];
+  quality?: { questionnaire_issues?: string[] };
 };
+
+/** What to fix in the typed-in answers, so a blank score is never a mystery. */
+export function questionnaireNote(issues: string[] | undefined): string | null {
+  if (!issues?.length) return null;
+  const more = issues.length > 1 ? ` (and ${issues.length - 1} more)` : "";
+  return `Check questionnaires.csv: ${issues[0]}${more}`;
+}
 
 /** Mean ± SD. Rates arrive as 0-1 and are shown in percent, spread included. */
 export function formatMetric(metric: MetricValue | undefined, unit: MetricUnit): string {

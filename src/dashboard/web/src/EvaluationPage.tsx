@@ -4,7 +4,7 @@ import type { Condition } from "./types/messages";
 import { useEffect, useState } from "react";
 import { AdaptationChart, ConditionChart, PairedChart } from "./components/EvaluationCharts";
 import { fetchEvaluation } from "./state/connect";
-import { finishedRuns, formatMetric, pairedCommands, type EvaluationResults, type MetricUnit } from "./state/evaluation";
+import { finishedRuns, formatMetric, pairedCommands, questionnaireNote, type EvaluationResults, type MetricUnit } from "./state/evaluation";
 import { useDashboard } from "./state/store";
 import "./EvaluationPage.css";
 
@@ -152,6 +152,7 @@ export function EvaluationPage() {
   const [error, setError] = useState<string | null>(null);
   const finished = useDashboard((s) => finishedRuns(s.session));
   const link = useDashboard((s) => s.link);
+  const note = questionnaireNote(results?.quality?.questionnaire_issues);
 
   // The backend's numbers change only when a trial or rest ends, so that is when to ask again.
   useEffect(() => {
@@ -195,6 +196,7 @@ export function EvaluationPage() {
         </Panel>
         <Panel area="eval-questionnaires" title="Questionnaires" subtitle="After each condition block">
           <ResultTable rows={QUESTIONNAIRES} results={results} />
+          {note && <p className="eval-note" role="status">{note}</p>}
         </Panel>
         <Panel area="eval-analysis" title="Analysis" subtitle="Figures for the report">
           <div className="ghosts">

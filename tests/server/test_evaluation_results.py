@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -90,3 +91,43 @@ def test_live_results_leave_no_files_behind(tmp_path, monkeypatch):
     append(logs / "now.jsonl", trial(1, "P01"))
     EvaluationResults(logs / "now.jsonl", lambda: None)()
     assert [p.name for p in tmp_path.iterdir()] == ["logs"]
+
+
+def answers(folder, *rows, control=6):
+    """The team's CSV template, filled in for each (participant, condition)."""
+    header = (Path(__file__).parents[2] / "docs/questionnaires_template.csv").read_text(encoding="utf-8").splitlines()[0]
+    values = {"tlx": 40, "sus": 3, "control": control, "confidence": 5}
+    cells = [values[name.split("_")[0]] for name in header.split(",")[2:]]
+    (folder / "questionnaires.csv").write_text(
+        "\n".join([header, *(",".join(map(str, [*row, *cells])) for row in rows)]) + "\n", encoding="utf-8")
+
+
+def test_questionnaire_scores_come_from_the_csv_next_to_the_logs(tmp_path):
+    pytest.importorskip("pandas")
+    append(tmp_path / "now.jsonl", trial(1, "P01"))
+    results = EvaluationResults(tmp_path / "now.jsonl", lambda: None)
+    assert adaptive(results())["metrics"]["control_score"]["mean"] is None
+    answers(tmp_path, ("p01", "C3_ADAPTIVE"))
+    metrics = adaptive(results())["metrics"]
+    assert [metrics[k]["mean"] for k in ("raw_tlx", "sus_score", "control_score", "confidence_score")] == [40, 50, 6, 5]
+    assert results()["quality"]["questionnaire_issues"] == []
+    answers(tmp_path, ("P01", "C3_ADAPTIVE"), control=2.25)        # a corrected answer is picked up
+    assert adaptive(results())["metrics"]["control_score"]["mean"] == 2.25
+
+
+@pytest.mark.parametrize("content, problem", [
+    ("", "could not be read"),
+    ("name,answer\nP01,5\n", "participant, condition"),
+    (None, "Duplicate"),
+])
+def test_a_bad_questionnaire_file_is_reported_and_leaves_the_trial_results(tmp_path, content, problem):
+    pytest.importorskip("pandas")
+    append(tmp_path / "now.jsonl", trial(1, "P01"))
+    if content is None:
+        answers(tmp_path, ("P01", "C3_ADAPTIVE"), ("P01", "C3_ADAPTIVE"))
+    else:
+        (tmp_path / "questionnaires.csv").write_text(content)
+    results = EvaluationResults(tmp_path / "now.jsonl", lambda: None)()
+    assert adaptive(results)["metrics"]["commands"]["mean"] == 1
+    assert adaptive(results)["metrics"]["control_score"]["mean"] is None
+    assert problem in results["quality"]["questionnaire_issues"][0]

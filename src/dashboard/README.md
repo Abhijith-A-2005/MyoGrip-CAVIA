@@ -153,7 +153,10 @@ is ignored as `INVALID`, `A` and `D` together stop the hand, and losing window f
 - `#/history` Selection history per user
 - `#/evaluation` Evaluation: results from every log in `--log-dir`, updated when a trial or rest ends. Needs
   `pip install -e ".[eval]"`. Use a separate `--log-dir` for the study, so test sessions stay out of the results.
-  Questionnaire scores are not on the page yet; score them with `python -m cavia.eval --questionnaires`.
+  Questionnaire scores: copy `docs/questionnaires_template.csv` to `questionnaires.csv` in the `--log-dir` folder and
+  add one row per participant and condition (`C1_MANUAL`, `C2_STATIC`, `C3_ADAPTIVE`). Reload the page to see
+  them; mistakes in the file are named under the table. For the report, pass the same file to
+  `python -m cavia.eval --questionnaires`.
 
 Hash routes, so the backend serves only `index.html` and never needs SPA fallback rules.
 
