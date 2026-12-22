@@ -7,7 +7,7 @@ import time
 
 from cavia.arbitration.contracts import ArbitrationInput, user_key
 from cavia.arbitration.demo import ArbitrationSimApp
-from cavia.core.contracts import EmgEvent, FsmState
+from cavia.core.contracts import Condition, EmgEvent, FsmState
 from keyboard_sim.fsm.machine import ACTUATION_STATES, MENU_STATES
 
 
@@ -21,6 +21,7 @@ class LiveSimApp(ArbitrationSimApp):
         clock=time.monotonic,
         audit=None,
         detection_control=None,
+        condition=Condition.C3_ADAPTIVE,
     ):
         if not math.isfinite(result_timeout) or result_timeout <= 0:
             raise ValueError("result_timeout must be positive and finite")
@@ -30,6 +31,7 @@ class LiveSimApp(ArbitrationSimApp):
         self.detection_control = detection_control or (lambda paused: None)
 
         self.user = user_key(user)
+        self.condition = condition
         self.result_timeout = result_timeout
         self.frozen = False
         self.ready = False
@@ -46,26 +48,35 @@ class LiveSimApp(ArbitrationSimApp):
         super().note(message)
         self.audit("note", message=message)
 
+    @property
+    def manual(self):
+        """Manual cycling (C1): no vision, the Full Menu is always there."""
+        return self.condition is Condition.C1_MANUAL
+
     def load_menu(self):
         # The base constructor calls this. Live vision supplies the menu.
         pass
 
     def can_set_user(self):
-        """Before confirmation: at HOME or in an unconfirmed menu, with all keys released."""
+        """Before confirmation: at HOME or in an unconfirmed menu, with all keys released.
+
+        Manual cycling never rests at HOME, so its menu after a finished grip counts too.
+        """
         return (
-            not self.frozen
+            (self.manual or not self.frozen)
             and self.fsm.state in (FsmState.HOME, *MENU_STATES)
             and not self.keys.held
         )
 
-    def set_user(self, user):
-        """Switch profiles before confirmation; an unconfirmed menu is cleared."""
+    def set_user(self, user, condition=None):
+        """Switch profile and condition before confirmation; an unconfirmed menu is cleared."""
         if not self.can_set_user():
             raise ValueError(
                 "Change user before confirming a grip, with all keys released"
             )
 
         self.user = user_key(user)
+        self.condition = condition or self.condition
         self._home()
 
     def _clear_menu(self, reason):
@@ -119,8 +130,14 @@ class LiveSimApp(ArbitrationSimApp):
         self.last_vision_key = None
 
         self._clear_menu(
-            "HOME: waiting for a new vision result and released keys"
+            "HOME: waiting for released keys"
+            if self.manual
+            else "HOME: waiting for a new vision result and released keys"
         )
+
+        if self.manual:
+            self.detection_control(True)
+            return
 
         # Every HOME starts a new generation, even if already searching.
         self.detection_control(False)
@@ -128,7 +145,7 @@ class LiveSimApp(ArbitrationSimApp):
 
     def receive(self, result):
         """Accept validated transport packets on the GUI thread only."""
-        if self.frozen:
+        if self.frozen or self.manual:
             return
 
         now = self.clock()
@@ -214,7 +231,7 @@ class LiveSimApp(ArbitrationSimApp):
         selected = self.fsm.selected_grip() if same_target else None
         manual_full = self.manual_full
 
-        decision = self.engine.propose(request)
+        decision = self.engine.propose(request, self.condition)
         self._clear_menu("New vision context")
 
         # Reload only unconfirmed, zero-progress menus in this simulator adapter.
@@ -248,8 +265,24 @@ class LiveSimApp(ArbitrationSimApp):
         )
         self.audit("menu", decision=decision.to_dict())
 
+    def _load_manual(self):
+        request = ArbitrationInput(self.user, "unknown")
+        decision = self.engine.propose(request, self.condition)
+
+        if not self.fsm.load_menu(decision.proposal):
+            raise RuntimeError("Could not load the manual menu from HOME")
+
+        self.request = request
+        self.decision = decision
+        self.menu_id = decision.proposal.menu_id
+        self._prev_state = self.fsm.state
+        self.vision_status = "MANUAL: camera suggestions are off"
+
+        self.note(f"Manual menu #{self.menu_id}")
+        self.audit("menu", decision=decision.to_dict())
+
     def check_source(self, *, exited=False):
-        if self.frozen:
+        if self.frozen or self.manual:
             return
 
         if exited:
@@ -345,6 +378,13 @@ class LiveSimApp(ArbitrationSimApp):
                 state=self.fsm.state.value,
                 progress=self.fsm.progress,
             )
+
+        if (
+            self.manual
+            and self.fsm.state is FsmState.HOME
+            and not self.keys.held
+        ):
+            self._load_manual()
 
     def cancel_pending(self):
         pending = self.pending_id

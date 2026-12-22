@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import friedmanchisquare, norm, wilcoxon
+from scipy.stats import friedmanchisquare, norm, rankdata, wilcoxon
 from statsmodels.stats.multitest import multipletests
 
 CONDITIONS = ["C1_MANUAL", "C2_STATIC", "C3_ADAPTIVE"]
@@ -85,7 +85,10 @@ def run_statistics(participant_condition: pd.DataFrame) -> dict[str, Any]:
                     p_raw = float(test_pair.pvalue)
                     n_nonzero = sum(abs(d) > 0 for d in diffs)
                     zmag = float(norm.isf(p_raw / 2)) if p_raw > 0 else float("inf")
-                    sign = 1 if (sum(diffs) >= 0) else -1
+                    # From the signed ranks, as the test itself: one outlier must not flip the direction.
+                    nonzero = [d for d in diffs if d != 0]
+                    signed_ranks = float(np.sum(np.sign(nonzero) * rankdata(np.abs(nonzero)))) if nonzero else 0.0
+                    sign = 1 if signed_ranks >= 0 else -1
                     effect = sign * zmag / math.sqrt(n_nonzero) if n_nonzero else 0.0
                     raw.append({
                         "comparison": f"{a} vs {b}", "statistic": float(test_pair.statistic),

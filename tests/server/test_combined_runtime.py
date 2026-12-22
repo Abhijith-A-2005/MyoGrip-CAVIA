@@ -237,3 +237,19 @@ def test_live_status_describes_the_active_controller_even_if_usb_is_stale(rt):
     assert result["controller"] == "keyboard" and result["hand_link"]["status"] == "stale"
     connect(rt)
     assert runtime_system(offline_system(), rt, rt.test.board)["controller"] == "firmware"
+
+
+def test_condition_survives_controller_changes(rt):
+    rt.control({"action": "set_session", "participant": "P01", "condition": "C1_MANUAL"})
+    tick(rt)
+    tick(rt)
+    assert rt.hub.latest("menu")["condition"] == "C1_MANUAL"
+    connect(rt)
+    ack_menu(rt)
+    assert rt.hub.latest("menu")["condition"] == "C1_MANUAL" and rt.test.paused[-1] is True
+    rt.control({"action": "set_session", "participant": "P01", "condition": "C2_STATIC"})
+    tick(rt)
+    rt.test.board.fresh = False
+    tick(rt)
+    lock(rt)
+    assert rt.owner == "keyboard" and rt.hub.latest("menu")["condition"] == "C2_STATIC"

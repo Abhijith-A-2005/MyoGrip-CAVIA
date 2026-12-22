@@ -13,6 +13,6 @@ python -m cavia.eval data/arbitration/sessions/ --out data/results/
 
 For questionnaire scoring, add --questionnaires questionnaires.csv.
 Limitations
-The available runtime supports C3 only. C1/C2 comparisons require additional support and observations. Verified live-device EMG events are needed to measure false activations. Real participant logs and questionnaires are required for research conclusions. Dashboard integration is handled separately.
+The runtime supports C1, C2 and C3 (D26). Verified live-device EMG events are needed to measure false activations. Real participant logs and questionnaires are required for research conclusions. Dashboard integration is handled separately.
 
 Synthetic data verifies software behavior, not research hypotheses. Keep participant data out of Git.

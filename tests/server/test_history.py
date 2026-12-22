@@ -45,3 +45,19 @@ def test_user_without_history_and_missing_database(tmp_path):
     empty = read_history(tmp_path / "missing.sqlite3", "P01")
     assert empty["selections"] == [] and empty["summary"]["total"] == 0
     assert not (tmp_path / "missing.sqlite3").exists()
+
+
+def test_choices_from_other_conditions_are_listed_but_not_learned(tmp_path):
+    from cavia.core.contracts import Condition
+
+    db = tmp_path / "prefs.sqlite3"
+    with PreferenceStore(db) as store:
+        engine = ArbitrationEngine(store)
+        for i, condition in enumerate((Condition.C2_STATIC, Condition.C3_ADAPTIVE)):
+            menu = engine.propose(ArbitrationInput("P01", "cup", "handle", 0.9), condition).proposal
+            engine.confirm(menu.menu_id, Grip.LATERAL, f"t{i}")
+            engine.finish(f"t{i}", "accepted")
+    h = read_history(db, "P01")
+    assert [r["condition"] for r in h["selections"]] == ["C3_ADAPTIVE", "C2_STATIC"]
+    assert (h["summary"]["total"], h["summary"]["accepted"]) == (2, 1)
+    assert h["preferences"] == [{"object": "cup", "region": "handle", "grip": "LATERAL", "n": 1}]

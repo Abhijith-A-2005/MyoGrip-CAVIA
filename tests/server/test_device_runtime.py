@@ -436,3 +436,185 @@ def test_board_mode_refreshes_user_counts_after_real_emg_learning(rt):
     rt.tick(0)
     profile = rt.test.hub.latest("users")["users"][0]
     assert profile["selections"] == 1 and profile["accepted"] == 1
+
+
+def logged(rt, kind):
+    records = map(json.loads, rt.test.audit.getvalue().splitlines())
+    return [record["data"] for record in records if record["type"] == kind]
+
+
+def test_log_carries_the_full_selection_for_the_evaluation(rt):
+    prepare_menu(rt)
+    confirm(rt)
+    interaction = rt.pending_selection
+    rt.test.board.emit(samples=rt.snapshot["samples"] + 500, progress=0.3)
+    rt.tick(0)
+    rt.key("d", True)
+    rt.tick(0)
+    assert logged(rt, "confirmed")[0]["interaction_id"] == interaction
+    updates = [data["selection"] for data in logged(rt, "preference_update")]
+    assert [u["status"] for u in updates] == ["accepted", "cancelled"]
+    assert {u["interaction_id"] for u in updates} == {interaction}
+    assert updates[0]["from_full_menu"] == 0 and updates[0]["compatible"] == 1
+
+
+def test_rest_log_says_whether_the_board_could_detect_gestures(rt):
+    rt.session._audit = rt.audit          # wired the same way in cavia.server.__main__
+    ready(rt)
+    rt.control({"action": "start_rest"})
+    rt.tick(0)
+    rt.test.board.emit(armed=0)
+    rt.tick(0)
+    rt.control({"action": "end_rest"})
+    rt.tick(0)
+    assert logged(rt, "rest_start")[0]["emg_armed"] is True
+    assert logged(rt, "rest_end")[0]["emg_armed"] is False
+
+
+def test_board_session_log_gives_real_command_counts(rt):
+    from cavia.eval.loader import session_metadata
+    from cavia.eval.trials import segment_trials
+
+    rt.session._audit = rt.audit
+    ready(rt)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    lock(rt)
+    acknowledge(rt)
+    rt.test.clock.now += 0.1
+    rt.test.board.emit(selected=1, gesture="SF", gesture_seq=1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    confirm(rt)
+    rt.test.board.emit(samples=rt.snapshot["samples"] + 500, progress=0.3)
+    rt.tick(0)
+    rt.control({"action": "end_trial", "grasp_success": True})
+    rt.tick(0)
+    records = [{**json.loads(line), "_source_file": "log.jsonl", "_line": i}
+               for i, line in enumerate(rt.test.audit.getvalue().splitlines())]
+    trials, _ = segment_trials(records, session_metadata(records))
+    assert trials[0]["status"] == "valid"
+    assert trials[0]["commands"] == 2 and trials[0]["nav_commands"] == 1
+    assert trials[0]["first_option_accepted"] is False
+    assert trials[0]["selection_status"] == "accepted" and trials[0]["from_full_menu"] is False
+
+
+def use(rt, condition):
+    rt.control({"action": "set_session", "participant": "P01", "condition": condition})
+    rt.tick(0)
+    assert rt.session.state.condition == condition
+    ready(rt)          # changing the session restarts the released-key handshake
+
+
+def test_board_gets_the_manual_menu_without_the_camera(rt):
+    ready(rt)
+    use(rt, "C1_MANUAL")
+    values = list(map(int, rt.test.board.menus[-1].split()[1:]))
+    assert (values[3] & 1, values[4], values[9]) == (1, 0, 4)      # Full Menu only, no suggestions
+    acknowledge(rt)
+    menu = rt.test.hub.latest("menu")
+    assert (menu["condition"], menu["policy"], menu["items"]) == ("C1_MANUAL", "FULL_MENU", [])
+    assert rt.test.paused[-1] is True
+    sent = len(rt.test.board.menus)
+    lock(rt)
+    assert len(rt.test.board.menus) == sent                        # vision changes nothing
+
+
+def test_board_gets_a_new_manual_menu_after_home(rt):
+    ready(rt)
+    use(rt, "C1_MANUAL")
+    acknowledge(rt)
+    sent = len(rt.test.board.menus)
+    rt.test.board.emit(state="HOME", loaded=0, menu_id=0, adaptive_count=0, full_count=0, full=[0, 0, 0, 0],
+                       gesture="HE", gesture_seq=1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    assert len(rt.test.board.menus) == sent + 1 and rt.test.paused[-1] is True
+
+
+def test_static_choices_on_the_board_teach_nothing(rt):
+    ready(rt)
+    use(rt, "C2_STATIC")
+    lock(rt)
+    acknowledge(rt)
+    assert rt.test.hub.latest("menu")["condition"] == "C2_STATIC"
+    confirm(rt)
+    rt.test.board.emit(samples=rt.snapshot["samples"] + 500, progress=0.3)
+    rt.tick(0)
+    assert rt.store.history()[0]["status"] == "accepted" and rt.store.counts("P01", "cup") == {}
+
+
+def test_board_must_go_home_before_the_next_condition(rt):
+    # The firmware keeps an open Full Menu open when it loads a menu, so C2 would look like C1.
+    ready(rt)
+    use(rt, "C1_MANUAL")
+    acknowledge(rt)
+    use(rt, "C2_STATIC")
+    sent = len(rt.test.board.menus)
+    lock(rt)
+    assert len(rt.test.board.menus) == sent
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert not rt.session.state.trial_active and "Home" in rt.test.audit.getvalue()
+    rt.test.board.emit(state="HOME", loaded=0, menu_id=0, adaptive_count=0, full_count=0, full=[0, 0, 0, 0],
+                       gesture="HE", gesture_seq=1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    lock(rt)
+    assert len(rt.test.board.menus) == sent + 1
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert rt.session.state.trial_active
+
+
+def test_manual_session_can_change_from_the_board_menu_after_a_grip(rt):
+    ready(rt)
+    use(rt, "C1_MANUAL")
+    acknowledge(rt)
+    confirm(rt)
+    rt.control({"action": "set_session", "participant": "P01", "condition": "C2_STATIC"})
+    rt.tick(0)
+    assert rt.session.state.condition == "C1_MANUAL"
+    rt.test.board.emit(state="FULL", menu_ready=1, active=-1, progress=0, gesture="HE",
+                       gesture_seq=2, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    use(rt, "C2_STATIC")
+    assert rt.test.paused[-1] is False
+    sent = len(rt.test.board.menus)
+    rt.test.board.emit(state="HOME", loaded=0, menu_id=0, adaptive_count=0, full_count=0, full=[0, 0, 0, 0],
+                       gesture_seq=3, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    lock(rt)
+    assert len(rt.test.board.menus) == sent + 1
+
+
+def test_trial_cannot_start_while_the_board_is_in_a_grip(rt):
+    prepare_menu(rt)
+    confirm(rt)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert not rt.session.state.trial_active
+    assert "Open the hand first" in logged(rt, "control_rejected")[-1]["reason"]
+    rt.test.board.emit(state="FULL", menu_ready=1, active=-1, progress=0, gesture="HE",
+                       gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    for control in ({"action": "start_trial"},
+                    {"action": "set_session", "participant": "P01", "condition": "C1_MANUAL"}):
+        rt.control(control)
+        rt.tick(0)
+        assert "once more to go Home" in logged(rt, "control_rejected")[-1]["reason"]
+    assert not rt.session.state.trial_active and rt.session.state.condition == "C3_ADAPTIVE"
+    rt.test.board.emit(state="HOME", loaded=0, menu_id=0, adaptive_count=0, full_count=0, full=[0, 0, 0, 0],
+                       gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1)
+    rt.tick(0)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert rt.session.state.trial_active
+
+
+@pytest.mark.parametrize("left", [{"state": "FULL"}, {"selected": 1}])
+def test_board_trial_needs_a_menu_nobody_has_touched(rt, left):
+    prepare_menu(rt)
+    rt.test.board.emit(gesture_seq=rt.snapshot["gesture_seq"] + 1, revision=rt.snapshot["revision"] + 1, **left)
+    rt.tick(0)
+    rt.control({"action": "start_trial"})
+    rt.tick(0)
+    assert not rt.session.state.trial_active
+    assert "last menu is still open" in logged(rt, "control_rejected")[-1]["reason"]
