@@ -10,4 +10,4 @@ An offline EMG recording contained 71,000 samples with Counter, Channel1, and Ch
 
 A previous full-suite run had 237 passed, 1 skipped, and 2 runtime child-process socket timeout failures in tests/runtime/test_detection_pause.py and tests/runtime/test_live.py.
 
-Real participant logs, completed questionnaires, verified live-device EMG events, and C1/C2 support remain outstanding.
+Real participant logs, completed questionnaires, verified live-device EMG events, and C1/C2 trials on the real board remain outstanding.

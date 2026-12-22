@@ -68,6 +68,14 @@
   min-height: 0;
 }
 
+.eval-note {
+  margin-top: var(--s-4);
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
 /* ---- result tables ---- */
 .rt {
   width: 100%;

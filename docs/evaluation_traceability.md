@@ -11,7 +11,7 @@
 | Evaluation tests | `tests/eval/test_evaluation.py` | Run tests before merging |
 | Dashboard integration | Separate dashboard work | Handled separately |
 | Live EMG false-activation validation | Verified device events | Pending |
-| C1/C2 comparisons | Runtime and study data | Not currently supported |
+| C1/C2 comparisons | Runtime and study data | Supported by the runtime (D26); study data outstanding |
 | Research conclusions | Real participant study | Not established |
 
 Synthetic tests verify software behavior, not research hypotheses.

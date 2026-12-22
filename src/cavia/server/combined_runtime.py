@@ -8,6 +8,8 @@ import queue
 import threading
 import time
 
+from cavia.core.contracts import Condition
+
 from .device_runtime import DeviceDashboardRuntime
 from .hub import Hub
 from .live_runtime import DashboardRuntime
@@ -46,7 +48,7 @@ class CombinedDashboardRuntime:
         self._vision = None
         self._firmware_error = None
         self._sync_users_needed = False
-        self._profile = session.state.participant
+        self._profile = (session.state.participant, session.state.condition)
         # Simulator selections must not train the real EMG profile.
         path = Path(db)
         self.keyboard_db = (path.with_name(path.stem + "-keyboard" + path.suffix)
@@ -238,18 +240,20 @@ class CombinedDashboardRuntime:
                 self.keyboard.tick(0.0)
         else:
             self.keyboard.tick(dt)
-        if self._profile != self.session.state.participant:
-            self._profile = self.session.state.participant
+        profile = (self.session.state.participant, self.session.state.condition)
+        if self._profile != profile:
+            self._profile = profile
+            user, condition = profile[0], Condition(profile[1])
             if self.firmware and self.owner != "firmware":
-                self.firmware._reset_context()
-            if self.keyboard.app.user != self._profile:
+                self.firmware.apply_session()
+            if (self.keyboard.app.user, self.keyboard.app.condition) != (user, condition):
                 app = self.keyboard.app
                 app.focus_lost()
                 app.cancel_pending()
                 app.fsm.progress = 0.0
                 app.fsm.reset()
                 app.frozen = False
-                app.set_user(self._profile)
+                app.set_user(user, condition)
             self._sync_users()
         if self._sync_users_needed:
             self._sync_users()

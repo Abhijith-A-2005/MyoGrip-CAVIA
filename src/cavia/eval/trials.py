@@ -155,11 +155,12 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 elif r.get("type") == "confirmed":
                     confirmations.append(r)
             # A menu already showing at Start trial counts from the start of the trial. One the
-            # previous trial used up counts only if this trial chooses from it again.
+            # previous trial used up counts only if this trial chooses from it again. In C1 it always counts:
+            # there is no new camera menu to wait for, so the user starts from it even after going Back.
             chosen = _data(confirmations[0]) if confirmations else {}
             showing = [(_menu_payload(m["record"]), _data(m["record"]).get("controller"), m["used"]) for m in active["on_screen"]]
             menus = [(t_start, payload, controller) for payload, controller, used in showing
-                     if not used or (_menu_id(payload), controller) == (chosen.get("menu_id"), chosen.get("controller"))] + menus
+                     if not used or condition == "C1_MANUAL" or (_menu_id(payload), controller) == (chosen.get("menu_id"), chosen.get("controller"))] + menus
             confirmations = [r for r in confirmations
                              if _had_menu(menus, r["ts"], _data(r).get("controller"))]
             first_confirm = confirmations[0] if confirmations else None
@@ -174,7 +175,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 status = "aborted"
             elif first_confirm is not None and first_menu is not None:
                 status = "valid"
-            elif locked is None and first_menu is None:
+            elif locked is None and first_menu is None and condition != "C1_MANUAL":
                 status = "no_lock"
             else:
                 status = "no_confirm"
@@ -183,7 +184,8 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             t_confirm = first_confirm["ts"] if first_confirm else None
             selection_time = max(0.0, t_confirm - t_menu) if t_menu is not None and t_confirm is not None else None
             task_time = max(0.0, end_ts - t_start) if end_ts is not None else None
-            lock_time = 0.0 if active["locked"] else max(0.0, locked["ts"] - t_start) if locked else None
+            # Manual cycling has no camera step, so there is no lock to time.
+            lock_time = None if condition == "C1_MANUAL" else 0.0 if active["locked"] else max(0.0, locked["ts"] - t_start) if locked else None
 
             confirm_data = _data(first_confirm) if first_confirm else {}
             first_menu_id = confirm_data.get("menu_id")
@@ -222,7 +224,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                     for r in in_trial
                 )
             corrected = (len(all_confirms) > 1 and used_back_to_reselect and target is not None
-                         and first_grip != target)
+                         and first_grip != target and final_grip == target)
             incorrect = (first_grip != target) if target is not None and status == "valid" else None
 
             navigation_before_confirm = any(k in {"w", "s", "d"} for k in keys)
@@ -230,7 +232,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 first_grip == items[0] and not navigation_before_confirm
                 if status == "valid" and first_grip is not None and items else None
             )
-            target_in_menu = target in items if target is not None and confirmed_menu else None
+            target_in_menu = target in items if target is not None and items else None
             target_first = items[0] == target if target_in_menu is not None and items else None
             target_rank = items.index(target) + 1 if target is not None and target in items and confirmed_menu else None
 
@@ -249,7 +251,9 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
             selection_status = matching_update.get("status") if matching_update else None
             if late and not own and selection_status == "cancelled":
                 selection_status = None   # the trial was already over: the user did not back out
-            override = (first_grip not in items) if first_grip is not None and confirmed_menu else None
+            # Without suggestions (always so in C1) there is nothing to fit or to override.
+            compatible = compatible if items else None
+            override = (first_grip not in items) if first_grip is not None and items else None
             grasp_success = _as_bool(end_data.get("grasp_success")) if end_record else None
             technical_fault, fault_reason = _has_technical_fault(in_trial)
             practice = bool(start_data.get("practice", False))
@@ -267,7 +271,7 @@ def segment_trials(records: list[dict[str, Any]], metadata: dict[str, dict[str, 
                 "practice": practice, "status": status,
                 "t_lock_s": lock_time, "selection_time_s": selection_time, "task_time_s": task_time,
                 "commands": commands, "nav_commands": nav_commands, "full_opens": full_opens, "backs": backs,
-                "confirm_commands": confirms, "policy": policy, "menu_len": len(items) if confirmed_menu else None,
+                "confirm_commands": confirms, "policy": policy, "menu_len": len(items or menu_payload.get("full_menu") or []) if confirmed_menu else None,
                 "confidence_vision": confidence.get("vision"), "region_evidence_n": menu_payload.get("region_evidence_n", confidence.get("evidence_n")),
                 "target_in_menu": target_in_menu, "target_rank": target_rank, "target_first": target_first,
                 "confirmed_grip": first_grip, "final_grip": final_grip,

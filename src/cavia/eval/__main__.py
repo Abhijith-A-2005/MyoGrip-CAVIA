@@ -264,7 +264,6 @@ def _write_results_json(aggregate: pd.DataFrame, trials: pd.DataFrame, stats: di
         "quality": quality,
         "figures": [{"id": name, "png": f"figures/{name}.png", "svg": f"figures/{name}.svg"} for name in figures],
         "caveats": [
-            "The current runtime supports C3_ADAPTIVE only; no C1/C2 comparison is possible until those conditions are implemented and measured.",
             "Keyboard-emulator rest activity is not a meaningful false-EMG-activation result; the metric remains not applicable without verified device events.",
             "Synthetic test logs verify calculations only and are not research observations.",
         ],

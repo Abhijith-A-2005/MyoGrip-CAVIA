@@ -643,3 +643,152 @@ def test_a_late_update_is_never_credited_to_the_next_trial():
     first, second = process(records)[0]
     assert first["from_full_menu"] is True
     assert (second["from_full_menu"], second["compatible"], second["selection_status"]) == (None, None, None)
+
+
+def manual_trial(t0=0, number=1):
+    def r(ts, kind, data):
+        return rec(t0 + ts, kind, data, trial=number, condition="C1_MANUAL")
+    shown = r(0.5, "menu", {"decision": {"menu_id": number, "policy": "FULL_MENU", "items": [], "compatible": [],
+                                         "full_menu": ["POWER", "PINCH", "TRIPOD", "LATERAL"]}})
+    return [
+        r(0, "vision", {"state": "LOCKED"}), shown,
+        r(1, "trial_start", {"trial": number, "target_grip": "PINCH", "practice": False}),
+        r(2, "key_down", {"key": "s"}), r(3, "key_down", {"key": "a"}),
+        r(3, "confirmed", {"menu_id": number, "interaction_id": f"m{number}", "grip": "PINCH"}),
+        r(4, "preference_update", {"selection": {"interaction_id": f"m{number}", "grip": "PINCH", "from_full_menu": 1,
+                                                 "compatible": 0, "status": "accepted"}}),
+        r(5, "trial_end", {"trial": number, "grasp_success": True}),
+    ]
+
+
+def test_manual_trials_have_no_suggestion_metrics():
+    row = process(manual_trial())[0][0]
+    assert (row["status"], row["commands"], row["selection_time_s"], row["incorrect"]) == ("valid", 2, 2.0, False)
+    for metric in ("override", "compatible", "first_option_accepted", "target_in_menu", "target_first", "t_lock_s"):
+        assert row[metric] is None, metric
+    assert row["menu_len"] == 4 and row["from_full_menu"] is True
+
+
+def test_pipeline_compares_manual_with_adaptive(tmp_path):
+    records = [*manual_trial(0, 1), *manual_trial(20, 2), *run_trial(40, 3), *run_trial(60, 4)]
+    results = run_pipeline(write_log(tmp_path / "in", records), tmp_path / "out", figures=False)["results"]
+    manual = results["conditions"]["C1_MANUAL"]["metrics"]
+    assert manual["commands"]["mean"] == 2.0
+    assert manual["override_rate"]["mean"] is None and manual["first_option_acceptance_rate"]["mean"] is None
+    assert [p["condition"] for p in results["participants"]] == ["C1_MANUAL", "C3_ADAPTIVE"]
+
+
+@pytest.fixture(scope="module")
+def drawn(tmp_path_factory):
+    """The finished figures of a small study with Manual and Adaptive trials."""
+    from cavia.eval import figures
+
+    folder = tmp_path_factory.mktemp("figures")
+    kept, save = {}, figures._save
+
+    def keep(fig, out, name):
+        save(fig, out, name)
+        kept[name] = fig
+
+    records = [*manual_trial(0, 1), *manual_trial(20, 2), *run_trial(40, 3), *run_trial(60, 4)]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(figures, "_save", keep)
+        run_pipeline(write_log(folder / "in", records), folder / "out")
+    return kept
+
+
+@pytest.mark.parametrize("name", ["F3_error_acceptance", "F6_policy_share", "F8_menu_overrides"])
+def test_figure_text_never_covers_the_bars(drawn, name):
+    ax = drawn[name].axes[0]
+    boxes = [ax.get_legend().get_window_extent(), *(text.get_window_extent() for text in ax.texts)]
+    assert ax.patches and not any(box.overlaps(bar.get_window_extent())
+                                  for box in boxes for bar in ax.patches if bar.get_height() > 0)
+    assert not any(box.overlaps(ax.get_window_extent()) for box in boxes)
+
+
+def test_full_menu_figure_leaves_manual_out(drawn):
+    # Manual has only the Full Menu, so its 100% would read as rejected suggestions.
+    ax = drawn["F8_menu_overrides"].axes[0]
+    assert [label.get_text().split("\n")[0] for label in ax.get_xticklabels()] == ["Static", "Adaptive"]
+    assert "Manual" in ax.get_xlabel()
+
+
+def test_blank_spreadsheet_rows_are_not_participants(tmp_path):
+    from cavia.eval.questionnaires import load_and_score_questionnaires
+
+    path = write_questionnaire(tmp_path / "q.csv", "P01")
+    columns = path.read_text().splitlines()[0].count(",")
+    path.write_text(path.read_text().rstrip("\n") + "\n" + "," * columns + "\n")
+    scored, issues = load_and_score_questionnaires(path)
+    assert list(scored["participant"]) == ["P01"] and issues == []
+
+
+def test_manual_trial_without_a_grip_is_not_blamed_on_the_camera():
+    # The hand was still in the last grip, so no new menu came up during the trial.
+    def r(ts, kind, data):
+        return rec(ts, kind, data, trial=1, condition="C1_MANUAL")
+    row = process([r(0, "trial_start", {"trial": 1, "target_grip": "POWER", "practice": False}),
+                   r(1, "key_down", {"key": "a"}),
+                   r(5, "trial_end", {"trial": 1, "grasp_success": True})])[0][0]
+    assert row["status"] == "no_confirm"
+
+
+def test_manual_trial_counts_everything_before_a_back():
+    # In C1 the leftover Full Menu is the menu: going Back in a later trial must not restart the count.
+    def r(ts, kind, data, trial):
+        return rec(ts, kind, data, trial=trial, condition="C1_MANUAL")
+
+    def one(t, number, shown, after_back):
+        full = {"policy": "FULL_MENU", "items": []}
+        opened = [r(t - 1, "menu", {"menu_id": shown, **full}, None)] if number == 1 else []
+        return opened + [
+            r(t, "trial_start", {"trial": number, "target_grip": "LATERAL", "practice": False}, number),
+            r(t + 1, "key_down", {"key": "s"}, number), r(t + 2, "key_down", {"key": "e"}, number),
+            r(t + 2, "menu", {"menu_id": after_back, **full}, number),
+            r(t + 3, "key_down", {"key": "w"}, number), r(t + 4, "key_down", {"key": "a"}, number),
+            r(t + 4, "confirmed", {"menu_id": after_back, "grip": "LATERAL"}, number),
+            r(t + 6, "trial_end", {"trial": number, "grasp_success": True}, None)]
+
+    rows, _ = process(one(1, 1, 1, 2) + one(11, 2, 2, 3))
+    assert [(row["commands"], row["selection_time_s"]) for row in rows] == [(4, 4.0), (4, 4.0)]
+
+
+def test_copied_log_is_not_counted_twice(tmp_path):
+    log = "".join(json.dumps(r) + "\n" for r in basic_trial())
+    (tmp_path / "s1.jsonl").write_text(log, encoding="utf-8")
+    (tmp_path / "backup").mkdir()
+    (tmp_path / "backup" / "copy of s1.jsonl").write_text(log, encoding="utf-8")
+    records, report = load_sessions(tmp_path)
+    rows, _ = process(records)
+    assert [(row["status"], row["commands"]) for row in rows] == [("valid", 2)]
+    assert report["duplicate_records"] == len(basic_trial())
+    assert any("copy" in warning for warning in report["warnings"])
+
+
+def test_results_do_not_claim_that_only_adaptive_is_supported(tmp_path):
+    (tmp_path / "s1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in basic_trial()), encoding="utf-8")
+    results = run_pipeline(tmp_path, tmp_path / "out", figures=False)["results"]
+    assert not any("C3_ADAPTIVE only" in caveat for caveat in results["caveats"])
+
+
+def test_effect_size_sign_follows_the_ranks_not_one_outlier():
+    # Adaptive is faster for 9 of 10 participants; one very slow trial set must not flip the sign.
+    rows = []
+    for i in range(10):
+        c3 = 30.0 if i == 9 else 2.0 + i * 0.01
+        for condition, value in (("C1_MANUAL", 5.0 + i * 0.1), ("C2_STATIC", 4.0 + i * 0.05), ("C3_ADAPTIVE", c3)):
+            rows.append({"participant": f"P{i}", "condition": condition, "commands_mean": value,
+                         "selection_time_s_mean": value, "incorrect_rate": 0.0})
+    pairs = run_statistics(pd.DataFrame(rows))["primary_metrics"]["selection_time_s_mean"]["posthoc"]
+    pair = next(p for p in pairs if p["comparison"] == "C3_ADAPTIVE vs C2_STATIC")
+    assert pair["median_difference_a_minus_b"] < 0 and pair["effect_r"] < 0
+
+
+def test_changing_one_wrong_grip_for_another_is_not_a_correction():
+    records = basic_trial()[:4] + [
+        rec(3.0, "key_down", {"key": "a"}), rec(3.0, "confirmed", {"menu_id": 1, "grip": "POWER"}),
+        rec(3.5, "key_down", {"key": "e"}),
+        rec(4.0, "key_down", {"key": "a"}), rec(4.0, "confirmed", {"menu_id": 1, "grip": "PINCH"}),
+        rec(5.0, "trial_end", {"trial": 1, "grasp_success": False}, trial=None)]
+    row = process(records)[0][0]
+    assert (row["target_grip"], row["corrected"]) == ("TRIPOD", False)

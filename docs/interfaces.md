@@ -295,8 +295,14 @@ same rules as `keyboard_sim.emg.keyboard.KeyboardEmg`. Control actions become `t
 The server drives `LiveSimApp` (§8) on one runtime thread: `menu` is the controller's current
 `decision.proposal`, `fsm` is its FSM status, and `emg` events are the gestures that reached the FSM from a
 real key press (the controller's own internal calls are not reported). `set_session` is accepted only before a
-grip is confirmed (CAVIA Home or an unconfirmed menu, which it clears) with all keys released, and only
-for `C3_ADAPTIVE`; the participant ID selects the preference profile. Rejected controls are logged as `control_rejected` and sent to the browser as a `notice`.
+grip is confirmed (CAVIA Home or an unconfirmed menu, which it clears) with all keys released; the participant
+ID selects the preference profile. In `C1_MANUAL` detection is paused and a `FULL_MENU` proposal with no `items`
+is loaded at every Home; its context object is `unknown`. `C2_STATIC` always proposes `FULL_COMPATIBLE` in the
+default order. Only `C3_ADAPTIVE` selections teach the ranking. With the board, a new condition takes effect
+after the board has been Home (HE); until then `start_trial` is rejected. Both
+`start_trial` and `set_session` are rejected while the hand is in a grip (closing, holding or opening) and, except
+in `C1_MANUAL`, in the Full Menu that follows it, until HE returns to CAVIA Home.
+`start_trial` also needs an untouched menu: not an open Full Menu (except in `C1_MANUAL`) or a moved selection. Rejected controls are logged as `control_rejected` and sent to the browser as a `notice`.
 
 Users are preference profiles. A participant ID is upper case: letters, digits, `-` and `_`, up to 24
 characters. `users` lists registered profiles (`add_user`, the startup user, and any user switched to with
@@ -315,7 +321,7 @@ cannot start during a rest, a rest cannot start during a trial, and the session 
 {"user": "P01",
  "summary": {"total": 4, "accepted": 3, "cancelled": 1, "adaptive": 3, "full": 1, "first_option": 2},
  "preferences": [{"object": "cup", "region": "handle", "grip": "LATERAL", "n": 2}],
- "selections": [{"id": "...", "time": 1761120000.1, "object": "cup", "region": "handle", "grip": "LATERAL",
+ "selections": [{"id": "...", "condition": "C3_ADAPTIVE", "time": 1761120000.1, "object": "cup", "region": "handle", "grip": "LATERAL",
                  "menu": "adaptive", "rank": 1, "policy": "TOP_TWO", "items": ["LATERAL", "PINCH"],
                  "ranking_source": "region", "region_confidence": 0.9, "compatible": true,
                  "instructed": false, "status": "accepted", "grasp_success": null}]}
@@ -324,7 +330,9 @@ cannot start during a rest, a rest cannot start during a trial, and the session 
 `GET /api/evaluation` returns the `results.json` of `python -m cavia.eval`, computed from every log in the
 `--log-dir` folder: `conditions` (mean and SD across participants, per metric), `participants` (each one's means
 per condition) and `adaptation` (means per Adaptive trial index). It is recomputed when a trial or rest ends, and
-writes no files. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
+writes no files. Questionnaire scores come from `questionnaires.csv` in the same folder (columns as in
+`docs/questionnaires_template.csv`), read again when it changes. Problems in it are listed in
+`quality.questionnaire_issues`; an unreadable file or duplicate rows leave out the scores, never the trials. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
 
 In `/api/history`, `selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
 1-based position in the Adaptive Menu (null when chosen from the Full Menu). `preferences` counts
