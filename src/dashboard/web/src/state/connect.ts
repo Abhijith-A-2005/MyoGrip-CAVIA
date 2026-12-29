@@ -74,3 +74,48 @@ export async function fetchEvaluation(signal?: AbortSignal): Promise<EvaluationR
   if (!res.ok || !body) throw new Error(body?.detail ?? `Evaluation request failed (${res.status})`);
   return body as EvaluationResults;
 }
+
+export type QuestionnaireInfo = {
+  entries: { participant: string; condition: string }[];
+  participants: string[];
+  default_participant: string | null;
+};
+
+export type SavedQuestionnaire = { participant: string; condition: string; warnings: string[] };
+
+/** The server refused the answers; `issues` says what to fix. */
+export class QuestionnaireRejected extends Error {
+  issues: string[];
+
+  constructor(issues: string[]) {
+    super(issues.join(" "));
+    this.issues = issues;
+  }
+}
+
+/** Saved questionnaires and the participant IDs seen in the session logs. Mock mode has none. */
+export async function fetchQuestionnaires(signal?: AbortSignal): Promise<QuestionnaireInfo | null> {
+  const p = params();
+  if (isMock(p)) return null;
+  const res = await fetch(`${window.location.protocol}//${backendHost(p)}/api/questionnaires`, { signal });
+  if (!res.ok) throw new Error(`Questionnaire request failed (${res.status})`);
+  return (await res.json()) as QuestionnaireInfo;
+}
+
+/** Save one completed questionnaire to questionnaires.csv next to the session logs. */
+export async function saveQuestionnaire(answers: Record<string, unknown>): Promise<SavedQuestionnaire> {
+  const p = params();
+  if (isMock(p)) throw new QuestionnaireRejected(["Questionnaires are saved by the live backend, not in mock mode."]);
+  const res = await fetch(`${window.location.protocol}//${backendHost(p)}/api/questionnaires`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(answers),
+  });
+  if (res.ok) return (await res.json()) as SavedQuestionnaire;
+  const detail = (await res.json().catch(() => null))?.detail;
+  const list: unknown[] = Array.isArray(detail) ? detail : [detail];
+  const issues = list
+    .filter((item) => item != null)
+    .map((item) => (typeof item === "string" ? item : ((item as { msg?: string }).msg ?? JSON.stringify(item))));
+  throw new QuestionnaireRejected(issues.length ? issues : [`The server answered ${res.status}.`]);
+}

@@ -50,3 +50,4 @@ data/vision/recordings/
 
 # Evaluation outputs may contain participant-level data
 data/results/
+data/backup/

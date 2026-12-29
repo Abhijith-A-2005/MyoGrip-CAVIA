@@ -9,12 +9,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .frames import FrameReceiver
 from .hub import Hub
+from .questionnaire_store import QuestionnaireError, QuestionnaireStore
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,7 @@ def create_app(
     on_shutdown: Callable[[], None] | None = None,
     history: HistoryReader | None = None,
     evaluation: Callable[[], dict] | None = None,
+    questionnaires: QuestionnaireStore | None = None,
 ) -> FastAPI:
     """`on_key` and `on_control` run on the server thread; keep them short and thread-safe.
 
@@ -100,6 +102,25 @@ def create_app(
         except Exception:  # noqa: BLE001  the page shows the message; the log has the cause
             log.exception("Could not compute the evaluation results")
             return JSONResponse({"detail": "Could not compute the results; see the server log"}, status_code=500)
+
+    @app.get("/api/questionnaires", response_model=None)
+    def questionnaire_entries() -> dict | JSONResponse:
+        if questionnaires is None:
+            return JSONResponse({"detail": "Questionnaires are not enabled on this server"}, status_code=404)
+        return {
+            "entries": questionnaires.entries(),
+            "participants": questionnaires.known_participants(),
+            "default_participant": questionnaires.default_participant(),
+        }
+
+    @app.post("/api/questionnaires", response_model=None)
+    def questionnaire_save(answers: dict = Body(...)) -> dict | JSONResponse:
+        if questionnaires is None:
+            return JSONResponse({"detail": ["Questionnaires are not enabled on this server"]}, status_code=404)
+        try:
+            return questionnaires.add(answers)
+        except QuestionnaireError as error:
+            return JSONResponse({"detail": error.issues}, status_code=error.status)
 
     @app.get("/video", response_model=None)
     def video() -> JSONResponse | StreamingResponse:

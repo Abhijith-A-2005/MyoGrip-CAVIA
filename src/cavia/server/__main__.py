@@ -13,11 +13,12 @@ import webbrowser
 from cavia.core.contracts import Condition
 
 from .app import create_app
-from .evaluation import EvaluationResults
+from .evaluation import QUESTIONNAIRES, EvaluationResults
 from .history import read_history
 from .device_link import add_device_options, create_link
 from .combined_runtime import CombinedDashboardRuntime
 from .hub import Hub
+from .questionnaire_store import QuestionnaireStore
 from .session import Session
 from .tasks import DEFAULT_TASKS, load_tasks
 from .vision_feed import ReplayVision, VisionFeed
@@ -281,6 +282,8 @@ def main(argv=None):
             daemon=True,
         ).start()
 
+        questionnaires = QuestionnaireStore(args.log_dir / QUESTIONNAIRES, args.log_dir)
+
         app = create_app(
             hub,
             dist=args.dist,
@@ -291,6 +294,7 @@ def main(argv=None):
             on_shutdown=stack.close,
             history=lambda user: read_history(runtime.history_db, user),
             evaluation=EvaluationResults(log_path, lambda: hub.latest("session")),
+            questionnaires=questionnaires,
         )
 
         runtime.start()

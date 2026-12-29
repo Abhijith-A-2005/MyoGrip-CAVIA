@@ -3,9 +3,11 @@ import { Panel } from "./components/Panel";
 import type { Condition } from "./types/messages";
 import { useEffect, useState } from "react";
 import { AdaptationChart, ConditionChart, PairedChart } from "./components/EvaluationCharts";
-import { fetchEvaluation } from "./state/connect";
+import { fetchEvaluation, fetchQuestionnaires } from "./state/connect";
+import type { QuestionnaireInfo, SavedQuestionnaire } from "./state/connect";
 import { finishedRuns, formatMetric, pairedCommands, questionnaireNote, type EvaluationResults, type MetricUnit } from "./state/evaluation";
 import { useDashboard } from "./state/store";
+import { QuestionnaireDialog } from "./QuestionnaireDialog";
 import "./EvaluationPage.css";
 
 const CONDITIONS: Condition[] = ["C1_MANUAL", "C2_STATIC", "C3_ADAPTIVE"];
@@ -153,6 +155,10 @@ export function EvaluationPage() {
   const finished = useDashboard((s) => finishedRuns(s.session));
   const link = useDashboard((s) => s.link);
   const note = questionnaireNote(results?.quality?.questionnaire_issues);
+  const [info, setInfo] = useState<QuestionnaireInfo | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [saved, setSaved] = useState<SavedQuestionnaire | null>(null);
+  const [saves, setSaves] = useState(0);
 
   // The backend's numbers change only when a trial or rest ends, so that is when to ask again.
   useEffect(() => {
@@ -166,7 +172,16 @@ export function EvaluationPage() {
         if (!abort.signal.aborted) setError(err instanceof Error ? err.message : "Could not load the results");
       });
     return () => abort.abort();
-  }, [finished, link]);
+  }, [finished, link, saves]);
+
+  // Who is already saved and which participant IDs exist, for the questionnaire form.
+  useEffect(() => {
+    const abort = new AbortController();
+    fetchQuestionnaires(abort.signal)
+      .then(setInfo)
+      .catch(() => undefined);
+    return () => abort.abort();
+  }, [link, saves]);
 
   return (
     <div className="eval">
@@ -195,8 +210,19 @@ export function EvaluationPage() {
           <ResultTable rows={METRICS} results={results} />
         </Panel>
         <Panel area="eval-questionnaires" title="Questionnaires" subtitle="After each condition block">
+          <div className="qd-bar">
+            <button type="button" className="qd-open" onClick={() => setFormOpen(true)}>
+              Enter questionnaire
+            </button>
+            <p className="qd-saved" role="status">
+              {saved ? `Saved for ${saved.participant}.` : ""}
+            </p>
+          </div>
           <ResultTable rows={QUESTIONNAIRES} results={results} />
           {note && <p className="eval-note" role="status">{note}</p>}
+          {saved?.warnings.map((warning) => (
+            <p key={warning} className="eval-note">{warning}</p>
+          ))}
         </Panel>
         <Panel area="eval-analysis" title="Analysis" subtitle="Figures for the report">
           <div className="ghosts">
@@ -213,6 +239,17 @@ export function EvaluationPage() {
           </div>
         </Panel>
       </div>
+
+      {formOpen && (
+        <QuestionnaireDialog
+          info={info}
+          onClose={() => setFormOpen(false)}
+          onSaved={(result) => {
+            setSaved(result);
+            setSaves((count) => count + 1);
+          }}
+        />
+      )}
     </div>
   );
 }

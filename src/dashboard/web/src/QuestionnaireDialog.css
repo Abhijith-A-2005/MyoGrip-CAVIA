@@ -1,0 +1,274 @@
+.qd {
+  width: min(760px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid rgb(2 63 3 / 0.9);
+  border-radius: 18px;
+  background: rgb(1 8 2);
+  color: var(--ivory);
+  overflow: hidden;
+}
+
+.qd::backdrop {
+  background: rgb(0 0 0 / 0.7);
+}
+
+.qd-form {
+  display: flex;
+  flex-direction: column;
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 24px 28px 0;
+}
+
+.qd-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.qd-head p,
+.qd-hint {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--sage);
+}
+
+.qd-who {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.qd-who label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--sage);
+}
+
+.qd-who input,
+.qd-who select {
+  padding: 9px 12px;
+  border: 1px solid rgb(2 63 3 / 0.9);
+  border-radius: 10px;
+  background: rgb(1 3 0 / 0.6);
+  font: inherit;
+  font-size: 16px;
+  color: var(--ivory);
+}
+
+.qd-who input:focus-visible,
+.qd-who select:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
+}
+
+.qd-section {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid rgb(2 63 3 / 0.7);
+}
+
+.qd-section h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.qd-item {
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.qd-item legend,
+.qd-item > label {
+  display: block;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.qd-tlx-name {
+  display: block;
+  font-weight: 600;
+}
+
+.qd-tlx-prompt {
+  display: block;
+  color: var(--sage);
+}
+
+.qd-slider {
+  display: grid;
+  grid-template-columns: 84px 1fr 84px 72px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--sage);
+}
+
+.qd-slider span:nth-of-type(2) {
+  text-align: right;
+}
+
+.qd-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--glow);
+}
+
+.qd-slider .qd-unrated {
+  opacity: 0.45;
+}
+
+.qd-slider output {
+  text-align: right;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ivory);
+}
+
+.qd-scale {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qd-pick {
+  position: relative;
+  display: inline-flex;
+  min-width: 42px;
+  justify-content: center;
+  padding: 7px 0;
+  border: 1px solid rgb(2 63 3 / 0.9);
+  border-radius: 10px;
+  font-size: 15px;
+  color: var(--sage);
+  cursor: pointer;
+}
+
+.qd-pick input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.qd-pick-on {
+  border-color: var(--glow);
+  background: rgb(3 230 3 / 0.18);
+  font-weight: 600;
+  color: var(--ivory);
+}
+
+.qd-pick:focus-within {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
+}
+
+.qd-problem {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgb(230 80 60 / 0.14);
+  box-shadow: inset 0 0 0 1px rgb(230 80 60 / 0.5);
+  font-size: 14px;
+  color: var(--ivory);
+  list-style: none;
+}
+
+.qd-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin: 24px -28px 0;
+  padding: 14px 28px;
+  border-top: 1px solid rgb(2 63 3 / 0.9);
+  background: rgb(1 8 2);
+}
+
+.qd-count {
+  margin-right: auto;
+  font-size: 14px;
+  color: var(--sage);
+}
+
+.qd-cancel,
+.qd-save {
+  padding: 9px 20px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qd-cancel {
+  border: 1px solid rgb(2 63 3 / 0.9);
+  background: transparent;
+  color: var(--ivory);
+}
+
+.qd-save {
+  border: 0;
+  background: var(--glow);
+  color: #021a02;
+}
+
+.qd-save:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.qd-cancel:focus-visible,
+.qd-save:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+/* ---- button row in the Questionnaires panel ---- */
+.qd-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3, 12px);
+  min-height: 34px;
+  margin-bottom: 10px;
+}
+
+.qd-open {
+  padding: 7px 16px;
+  border: 1px solid var(--emerald);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ivory);
+  cursor: pointer;
+}
+
+.qd-open:hover {
+  background: rgb(3 230 3 / 0.12);
+}
+
+.qd-open:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.qd-saved {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mint);
+}

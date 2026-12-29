@@ -334,6 +334,13 @@ writes no files. Questionnaire scores come from `questionnaires.csv` in the same
 `docs/questionnaires_template.csv`), read again when it changes. Problems in it are listed in
 `quality.questionnaire_issues`; an unreadable file or duplicate rows leave out the scores, never the trials. It needs the `eval` packages; without them it answers 503 and the rest of the dashboard still runs.
 
+`GET /api/questionnaires` returns `{entries: [{participant, condition}], participants, default_participant}`: who
+has a saved questionnaire and the participant IDs seen in the session logs. `POST /api/questionnaires` takes
+`participant`, `condition` and the 23 answers (`tlx_*`, `sus_*`, `control_*`, `confidence_*`), checks them with
+the evaluation package's scoring and appends one row to `questionnaires.csv` in the `--log-dir` folder, which
+is the file `/api/evaluation` reads. It answers 422 with a list of what to fix, 409 when that participant and
+condition are already saved, and 503 without the `eval` packages.
+
 In `/api/history`, `selections` are newest first; `time` is Unix seconds. `menu` is `adaptive` or `full`; `rank` is the grip's
 1-based position in the Adaptive Menu (null when chosen from the Full Menu). `preferences` counts
 accepted, compatible, non-instructed selections per object and region: the counts that rank the menu.
