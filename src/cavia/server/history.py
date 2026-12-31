@@ -10,6 +10,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from cavia.arbitration.preferences import LEARNING_CONDITION
+
 
 def read_history(db: str | Path, user: str) -> dict[str, Any]:
     """Selections newest first, each joined with the menu it was confirmed from."""
@@ -47,6 +49,7 @@ def selection(row: sqlite3.Row) -> dict[str, Any]:
     rank = items.index(row["grip"]) + 1 if not from_full and row["grip"] in items else None
     return {
         "id": row["interaction_id"],
+        "condition": menu.get("condition") or LEARNING_CONDITION,
         "time": row["created_at"],
         "object": row["object"],
         "region": row["region"],
@@ -68,7 +71,9 @@ def preferences(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
     """Grip counts per object and region, by the same rule as PreferenceStore.counts."""
     counts: dict[tuple[str, str, str], int] = {}
     for row in rows:
-        if row["status"] == "accepted" and row["compatible"] and not row["instructed"]:
+        condition = json.loads(row["snapshot"]).get("condition") or LEARNING_CONDITION
+        if (row["status"] == "accepted" and row["compatible"] and not row["instructed"]
+                and condition == LEARNING_CONDITION):
             key = (row["object"], row["region"], row["grip"])
             counts[key] = counts.get(key, 0) + 1
     ordered = sorted(counts.items(), key=lambda kv: (kv[0][0], kv[0][1], -kv[1], kv[0][2]))
@@ -81,7 +86,7 @@ def summary(selections: list[dict[str, Any]]) -> dict[str, int]:
 
     return {
         "total": len(selections),
-        "accepted": count(lambda s: s["status"] == "accepted"),
+        "accepted": count(lambda s: s["status"] == "accepted" and s["condition"] == LEARNING_CONDITION),
         "cancelled": count(lambda s: s["status"] == "cancelled"),
         "adaptive": count(lambda s: s["menu"] == "adaptive"),
         "full": count(lambda s: s["menu"] == "full"),

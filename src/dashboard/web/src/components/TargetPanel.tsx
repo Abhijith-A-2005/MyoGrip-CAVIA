@@ -47,7 +47,9 @@ const TRACK_TEXT = {
 } as const;
 
 export function TargetPanel() {
-  const v = useDashboard((s) => s.vision);
+  const manual = useDashboard((s) => s.session?.condition === "C1_MANUAL");
+  const vision = useDashboard((s) => s.vision);
+  const v = manual ? null : vision;        // C1 ignores the camera, so its last target means nothing
   const active = !!v && v.state !== "NO_OBJECT";
   const locked = v?.state === "LOCKED";
 
@@ -58,10 +60,10 @@ export function TargetPanel() {
       <div className="target-main">
         <ConfidenceRing value={v?.region_confidence ?? 0} active={active} />
         <div className="target-names">
-          <h2 className="target-object" data-empty={!active || undefined}>{active ? objectLabel(v.object) : "Nothing in view"}</h2>
+          <h2 className="target-object" data-empty={!active || undefined}>{active ? objectLabel(v.object) : manual ? "Not used" : "Nothing in view"}</h2>
           <p className="target-region">{active && v.region ? regionLabel(v.region) : " "}</p>
           <p className="target-track">
-            {TRACK_TEXT[v?.state ?? "NO_OBJECT"]}
+            {manual ? "Manual cycling works without the camera" : TRACK_TEXT[v?.state ?? "NO_OBJECT"]}
             {active && v.object && STAND_IN[v.object] ? `, ${STAND_IN[v.object]}` : ""}
           </p>
         </div>

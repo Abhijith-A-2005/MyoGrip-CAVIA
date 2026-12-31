@@ -205,9 +205,9 @@ def test_he_returns_home_clears_menu_and_resumes_detection(rt):
 
 def test_session_rules(rt):
     hub = rt.test["hub"]
-    rt.control({"action": "set_session", "participant": "P02", "condition": "C1_MANUAL"})
+    rt.control({"action": "set_session", "participant": "P02", "condition": "C9"})
     step(rt)
-    assert rt.session.state.participant == "P01"            # C1 rejected in live mode
+    assert rt.session.state.participant == "P01"            # unknown condition
     rt.control({"action": "set_session", "participant": "p02", "condition": "C3_ADAPTIVE"})
     step(rt)
     assert rt.session.state.participant == "P02" and rt.app.user == "P02"
@@ -279,7 +279,7 @@ def test_switching_user_in_a_menu_clears_it_but_not_after_confirmation(rt):
     rt.control({"action": "set_session", "participant": "P03", "condition": "C3_ADAPTIVE"})
     step(rt)
     assert rt.app.user == "P02"
-    assert "before confirming" in hub.last("notice")["message"]
+    assert "Open the hand first" in hub.last("notice")["message"]
 
 
 def test_log_records_mark_the_rest_window(rt):
@@ -322,3 +322,151 @@ def test_browser_heartbeat_releases_missing_key(rt):
     rt.keyboard_state([])
     step(rt)
     assert not rt.app.keys.held
+
+
+def use(rt, condition):
+    rt.control({"action": "set_session", "participant": "P01", "condition": condition})
+    step(rt, n=2)
+    assert rt.session.state.condition == condition
+
+
+def test_manual_condition_shows_the_full_menu_without_the_camera(rt):
+    hub = rt.test["hub"]
+    lock(rt)
+    use(rt, "C1_MANUAL")
+    menu = hub.last("menu")
+    assert (menu["condition"], menu["policy"], menu["items"]) == ("C1_MANUAL", "FULL_MENU", [])
+    assert hub.last("fsm")["state"] == "FULL"
+    assert rt.test["paused"][-1] is True                    # detection is off
+    step(rt, n=3)                                           # the camera still sees the cup
+    assert hub.last("menu")["menu_id"] == menu["menu_id"]
+
+
+def test_manual_menu_returns_after_a_grip_and_after_home(rt):
+    hub = rt.test["hub"]
+    use(rt, "C1_MANUAL")
+    first = hub.last("menu")["menu_id"]
+    press(rt, "s")
+    press(rt, "a", hold=0.3)
+    assert hub.last("fsm")["active_grip"] == "PINCH"
+    press(rt, "e")
+    step(rt, n=60)
+    assert hub.last("fsm")["state"] == "FULL" and hub.last("menu")["menu_id"] == first
+    press(rt, "e")
+    step(rt)
+    assert hub.last("fsm")["state"] == "FULL" and hub.last("menu")["menu_id"] != first
+    assert rt.test["paused"][-1] is True
+
+
+def test_static_condition_keeps_the_fixed_order_and_teaches_nothing(rt):
+    hub = rt.test["hub"]
+    use(rt, "C2_STATIC")
+    lock(rt)
+    assert hub.last("menu")["condition"] == "C2_STATIC"
+    assert hub.last("menu")["items"] == ["LATERAL", "PINCH"]
+    press(rt, "s")
+    press(rt, "a", hold=2.5)
+    assert rt._store.history()[-1]["status"] == "accepted"
+    assert rt._store.counts("P01", "cup") == {}
+
+
+def test_leaving_the_manual_condition_waits_for_the_camera_again(rt):
+    hub = rt.test["hub"]
+    use(rt, "C1_MANUAL")
+    use(rt, "C2_STATIC")
+    assert hub.last("menu") is None and hub.last("fsm")["state"] == "HOME"
+    assert rt.test["paused"][-1] is False
+    lock(rt)
+    assert hub.last("fsm")["state"] == "ADAPTIVE"
+
+
+def test_manual_trial_is_measured_from_the_start_of_the_trial(rt):
+    from cavia.eval.loader import session_metadata
+    from cavia.eval.trials import segment_trials
+
+    lock(rt)
+    use(rt, "C1_MANUAL")
+    rt.control({"action": "start_trial"})
+    step(rt, n=20)
+    press(rt, "s")
+    press(rt, "a", hold=0.2)
+    rt.control({"action": "end_trial", "grasp_success": True})
+    step(rt)
+    records = [{**json.loads(line), "_source_file": "s.jsonl"} for line in rt.test["log"].getvalue().splitlines()]
+    row = segment_trials(records, session_metadata(records))[0][0]
+    assert (row["condition"], row["status"], row["commands"]) == ("C1_MANUAL", "valid", 2)
+    assert row["selection_time_s"] == pytest.approx(1.1, abs=0.11)
+    assert row["t_lock_s"] is None
+
+
+def test_manual_session_can_change_from_the_menu_after_a_grip(rt):
+    # C1 always shows its menu, so there is no visible Home to wait for. Never during the grip itself.
+    use(rt, "C1_MANUAL")
+    press(rt, "a", hold=0.3)
+    rt.control({"action": "set_session", "participant": "P01", "condition": "C2_STATIC"})
+    step(rt)
+    assert rt.session.state.condition == "C1_MANUAL"
+    press(rt, "e")
+    step(rt, n=60)
+    use(rt, "C2_STATIC")
+    lock(rt)
+    assert rt.test["hub"].last("fsm")["state"] == "ADAPTIVE"
+
+
+def test_trial_cannot_start_while_the_hand_is_in_a_grip(rt):
+    use(rt, "C1_MANUAL")
+    press(rt, "a", hold=0.3)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert not rt.session.state.trial_active and rt.session.state.trial == 0
+    rejected = [json.loads(line) for line in rt.test["log"].getvalue().splitlines() if '"control_rejected"' in line]
+    assert "Open the hand first" in rejected[-1]["data"]["reason"]
+    press(rt, "e")
+    step(rt, n=60)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert rt.session.state.trial_active and rt.session.state.trial == 1
+
+
+def test_after_a_grip_the_next_step_waits_for_home_and_says_so(rt):
+    def last_reason():
+        lines = [json.loads(line) for line in rt.test["log"].getvalue().splitlines()]
+        return [r["data"]["reason"] for r in lines if r["type"] == "control_rejected"][-1]
+
+    manual = {"action": "set_session", "participant": "P01", "condition": "C1_MANUAL"}
+    lock(rt)
+    press(rt, "a", hold=0.3)
+    rt.control(manual)
+    step(rt)
+    assert "Open the hand first" in last_reason()
+    press(rt, "e")
+    step(rt, n=60)
+    assert rt.app.fsm.state.value == "FULL"          # the old Full Menu; the camera is still paused
+    for control in ({"action": "start_trial"}, manual):
+        rt.control(control)
+        step(rt)
+        assert "once more to go Home" in last_reason()
+    assert not rt.session.state.trial_active and rt.session.state.condition == "C3_ADAPTIVE"
+    press(rt, "e")
+    use(rt, "C1_MANUAL")
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert rt.session.state.trial_active
+
+
+@pytest.mark.parametrize("condition, gesture", [("C2_STATIC", "d"), ("C2_STATIC", "s"), ("C1_MANUAL", "s")])
+def test_trial_needs_a_menu_nobody_has_touched(rt, condition, gesture):
+    # e.g. the last trial was ended without a grip, with the Full Menu open or the selection moved
+    use(rt, condition)
+    if condition != "C1_MANUAL":
+        lock(rt)
+    press(rt, gesture)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert not rt.session.state.trial_active
+    assert "last menu is still open" in rt.test["hub"].last("notice")["message"]
+    press(rt, "e")
+    step(rt, n=3)
+    rt.control({"action": "start_trial"})
+    step(rt)
+    assert rt.session.state.trial_active

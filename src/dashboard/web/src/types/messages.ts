@@ -124,6 +124,7 @@ export type NoticeMsg = { action: string | null; ok: false; message: string };
 /** One confirmed selection with the menu it came from (GET /api/history, docs/interfaces.md section 9). */
 export type HistorySelection = {
   id: string;
+  condition: Condition;
   time: number;
   object: string;
   region: string;

@@ -1,6 +1,7 @@
 import { attachKeyboard } from "./keyboard";
 import { mockFrameUrl, mockHistory, startMock } from "./mock";
 import type { ClientMessage, HistoryMsg } from "../types/messages";
+import type { EvaluationResults } from "./evaluation";
 import { connectBackend, type Transport } from "./ws";
 
 let current: Transport | null = null;
@@ -62,4 +63,14 @@ export async function fetchHistory(user: string, signal?: AbortSignal): Promise<
   const res = await fetch(`${window.location.protocol}//${backendHost(p)}/api/history?user=${encodeURIComponent(user)}`, { signal });
   if (!res.ok) throw new Error(`History request failed (${res.status})`);
   return (await res.json()) as HistoryMsg;
+}
+
+/** Study results from every session log. Mock mode has none: invented numbers could pass for findings. */
+export async function fetchEvaluation(signal?: AbortSignal): Promise<EvaluationResults | null> {
+  const p = params();
+  if (isMock(p)) return null;
+  const res = await fetch(`${window.location.protocol}//${backendHost(p)}/api/evaluation`, { signal });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw new Error(body?.detail ?? `Evaluation request failed (${res.status})`);
+  return body as EvaluationResults;
 }

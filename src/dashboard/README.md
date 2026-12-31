@@ -42,8 +42,8 @@ pip install -e ".[dashboard]"
 python -m cavia.server                      # http://127.0.0.1:8000
 ```
 
-Options: `--port 8000`, `--host 0.0.0.0` (open from another device on the network), `--participant P01`,
-`--condition C3_ADAPTIVE`. While developing the UI against the backend, run `npm run dev` and open
+Options: `--port 8000`, `--host 0.0.0.0` (open from another device on the network), `--participant P01`.
+While developing the UI against the backend, run `npm run dev` and open
 `http://localhost:5173/?live=1` instead (hot reload, same backend).
 
 Vision on the dashboard:
@@ -94,8 +94,10 @@ from `python -m cavia --user 1`). Rejected requests show their reason in the lis
 It reads `GET /api/history?user=<id>` and refreshes when that user's counts change. Viewing a user here
 does not switch the live user. Mock mode shows sample histories for users `1` and `2`.
 
-Not yet in live mode: the Manual (C1) and Static (C2) conditions, which need support in the arbitration
-engine, and the real hand (the Hand status stays red; the FSM is simulated from the keys).
+The drawer's **Condition** picks what the participant gets: Manual cycling (C1: no camera, always the Full
+Menu), Static CAVIA (C2: every grip that fits, fixed order) or Adaptive CAVIA (C3). Only C3 choices are learned.
+After changing the condition with the board connected, go Home once (hard extension or `E`) before the next trial.
+Without the board, the Hand status stays red and the FSM is simulated from the keys.
 
 ## Trials and rest windows (experimenter drawer)
 
@@ -151,7 +153,12 @@ The standalone `objdet.py` vision window keeps its `A` (auto), `X` (XIAO), and `
 
 - `#/` Live dashboard
 - `#/history` Selection history per user
-- `#/evaluation` Evaluation (shell; filled in after the pilot)
+- `#/evaluation` Evaluation: results from every log in `--log-dir`, updated when a trial or rest ends. Needs
+  `pip install -e ".[eval]"`. Use a separate `--log-dir` for the study, so test sessions stay out of the results.
+  Questionnaire scores: copy `docs/questionnaires_template.csv` to `questionnaires.csv` in the `--log-dir` folder and
+  add one row per participant and condition (`C1_MANUAL`, `C2_STATIC`, `C3_ADAPTIVE`). Reload the page to see
+  them; mistakes in the file are named under the table. For the report, pass the same file to
+  `python -m cavia.eval --questionnaires`.
 
 Hash routes, so the backend serves only `index.html` and never needs SPA fallback rules.
 

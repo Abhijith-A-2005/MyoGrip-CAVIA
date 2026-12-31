@@ -60,7 +60,13 @@ class ArbitrationEngine:
     def propose(
         self,
         request: ArbitrationInput | dict[str, Any],
+        condition: Condition = Condition.C3_ADAPTIVE,
     ) -> MenuDecision:
+        """Menu for one study condition (docs/architecture.md 4.4).
+
+        C1 ignores the object: Full Menu only. C2 ignores the history: every
+        compatible grip in the default order. C3 ranks and sizes by history.
+        """
         if isinstance(request, dict):
             request = ArbitrationInput.from_dict(request)
 
@@ -69,6 +75,11 @@ class ArbitrationEngine:
                 "Context is not stable; wait for vision to lock it"
             )
 
+        if condition is Condition.C1_MANUAL:
+            request = ArbitrationInput(request.user, "unknown")
+
+        learns = condition is Condition.C3_ADAPTIVE
+
         grips, region = candidates(
             request.object,
             request.region,
@@ -76,9 +87,13 @@ class ArbitrationEngine:
         )
 
         # Includes accepted region and object-only selections.
-        object_counts = self.store.counts(
-            request.user,
-            request.object,
+        object_counts = (
+            self.store.counts(
+                request.user,
+                request.object,
+            )
+            if learns
+            else {}
         )
 
         region_counts = (
@@ -87,7 +102,7 @@ class ArbitrationEngine:
                 request.object,
                 region,
             )
-            if region != "unknown"
+            if learns and region != "unknown"
             else {}
         )
 
@@ -137,10 +152,13 @@ class ArbitrationEngine:
             self.config,
         )
 
+        if not learns:
+            reason = f"{condition.value.lower()}_condition"
+
         proposal = MenuProposal(
             ts=time.monotonic(),
             menu_id=0,
-            condition=Condition.C3_ADAPTIVE,
+            condition=condition,
             context=MenuContext(
                 request.object,
                 region,

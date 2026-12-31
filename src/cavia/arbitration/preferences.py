@@ -14,6 +14,16 @@ from typing import Any
 
 from .contracts import user_key
 
+# Only Adaptive CAVIA choices teach the ranking: a participant's C1 and C2 trials must not give
+# C3 a head start. Menus saved without a condition are Adaptive.
+LEARNING_CONDITION = "C3_ADAPTIVE"
+FROM_ADAPTIVE = f"""
+    COALESCE((
+        SELECT json_extract(m.snapshot, '$.condition')
+        FROM menus m WHERE m.id = s.menu_id
+    ), '{LEARNING_CONDITION}') = '{LEARNING_CONDITION}'
+"""
+
 
 class PreferenceStore:
     def __init__(
@@ -331,14 +341,15 @@ class PreferenceStore:
     ) -> dict[str, int]:
         """region=None aggregates all regions exactly once."""
 
-        query = """
+        query = f"""
             SELECT grip, COUNT(*) AS n
-            FROM selections
+            FROM selections s
             WHERE user = ?
               AND object = ?
               AND status = 'accepted'
               AND compatible = 1
               AND instructed = 0
+              AND {FROM_ADAPTIVE}
         """
 
         params: list[Any] = [
@@ -395,7 +406,7 @@ class PreferenceStore:
         """Registered users plus any user found in the history, oldest first."""
 
         rows = self.connection.execute(
-            """
+            f"""
             WITH known AS (
                 SELECT user, created_at FROM users
                 UNION ALL
@@ -411,6 +422,7 @@ class PreferenceStore:
                 (
                     SELECT COUNT(*) FROM selections s
                     WHERE s.user = known.user AND s.status = 'accepted'
+                      AND {FROM_ADAPTIVE}
                 ) AS accepted,
                 (
                     SELECT MAX(updated_at) FROM selections s

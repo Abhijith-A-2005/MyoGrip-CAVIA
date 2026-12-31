@@ -7,7 +7,8 @@ import unittest
 
 from cavia.arbitration import ArbitrationEngine, ArbitrationInput, ArbitrationConfig, PreferenceStore
 from cavia.arbitration.demo import ArbitrationSimApp
-from cavia.core.contracts import Grip, FsmState, MenuPolicy
+from cavia.core.contracts import Condition, Grip, FsmState, MenuPolicy
+from cavia.core.grips import full_menu
 
 
 class ArbitrationTests(unittest.TestCase):
@@ -30,6 +31,31 @@ class ArbitrationTests(unittest.TestCase):
             self.engine.confirm(menu.proposal.menu_id, grip, interaction, from_full_menu=True, instructed=instructed)
             self.engine.finish(interaction, outcome)
         return interaction
+
+    def test_static_condition_ignores_history_and_never_shrinks(self):
+        request = ArbitrationInput("1", "cup", "handle", 0.95)
+        self.learn(Grip.PINCH, n=8)
+        self.assertEqual(self.engine.propose(request).proposal.items, [Grip.PINCH])
+        menu = self.engine.propose(request, Condition.C2_STATIC).proposal
+        self.assertEqual(menu.items, [Grip.LATERAL, Grip.PINCH])
+        self.assertEqual((menu.condition, menu.policy), (Condition.C2_STATIC, MenuPolicy.FULL_COMPATIBLE))
+        self.assertEqual(menu.confidence.evidence_n, 0)
+
+    def test_manual_condition_offers_only_the_full_menu(self):
+        # Even with an object in the request: C1 has no vision, so nothing is suggested.
+        menu = self.engine.propose(ArbitrationInput("1", "cup", "handle", 0.95), Condition.C1_MANUAL).proposal
+        self.assertEqual((menu.condition, menu.policy), (Condition.C1_MANUAL, MenuPolicy.FULL_MENU))
+        self.assertEqual((menu.items, menu.full_menu, menu.context.object), ([], full_menu(), "unknown"))
+
+    def test_only_adaptive_choices_teach_the_ranking(self):
+        for i, condition in enumerate(Condition):
+            menu = self.engine.propose(ArbitrationInput("1", "cup", "handle", 0.95), condition).proposal
+            self.engine.confirm(menu.menu_id, Grip.PINCH, f"c{i}", from_full_menu=condition is Condition.C1_MANUAL)
+            self.engine.finish(f"c{i}", "accepted")
+        self.assertEqual(self.store.counts("1", "cup"), {"PINCH": 1})
+        self.assertEqual(self.store.counts("1", "unknown"), {})
+        user = self.store.users()[0]
+        self.assertEqual((user["selections"], user["accepted"]), (3, 1))
 
     def test_user_registry(self):
         self.assertEqual(self.store.users(), [])

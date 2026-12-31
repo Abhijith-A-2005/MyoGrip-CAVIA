@@ -37,6 +37,7 @@ export function CameraPanel({ focused }: { focused: boolean }) {
   const paused = useDashboard(
     (s) => s.system?.vision.status === "paused"
   );
+  const manual = useDashboard((s) => s.session?.condition === "C1_MANUAL");
   const [frameKey, setFrameKey] = useState(0);
   const [videoOk, setVideoOk] = useState(true);
   const src = videoUrl();
@@ -54,11 +55,11 @@ export function CameraPanel({ focused }: { focused: boolean }) {
     settling: "Object locked: settling",
     region: "Stage 2: region",
   }[targeting.stage] : null;
-  const box = !paused && videoOk && vision?.box
+  const box = !paused && !manual && videoOk && vision?.box
     ? toRect(vision.box, vw, vh)
     : null;
 
-  const region = !paused && videoOk && vision?.region_box
+  const region = !paused && !manual && videoOk && vision?.region_box
     ? toRect(vision.region_box, vw, vh)
     : null;
 
@@ -99,7 +100,7 @@ export function CameraPanel({ focused }: { focused: boolean }) {
               <rect x={region.x} y={region.y} width={region.w} height={region.h} rx={10} />
             </g>
           )}
-          {!stale && !offline && !paused && videoOk && (
+          {!stale && !offline && !paused && !manual && videoOk && (
             <Reticle targeting={targeting} width={vw} height={vh} />
           )}
         </svg>
@@ -129,9 +130,9 @@ export function CameraPanel({ focused }: { focused: boolean }) {
       </svg>
 
       <div className="cam-hud cam-hud-top">
-        <span className="cam-lock" data-state={state}>
+        <span className="cam-lock" data-state={manual ? "NO_OBJECT" : state}>
           <span className="cam-lock-dot" />
-          {paused ? "Detection paused until HOME" : `${stageText ? `${stageText} · ` : ""}${LOCK_TEXT[state]}`}
+          {manual ? "Camera not used in Manual cycling" : paused ? "Detection paused until HOME" : `${stageText ? `${stageText} · ` : ""}${LOCK_TEXT[state]}`}
         </span>
         {camera && !stale && !offline && (
           <span className="cam-stats num">

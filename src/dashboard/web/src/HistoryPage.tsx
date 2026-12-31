@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { GripGlyph } from "./components/GripGlyph";
 import { Header } from "./components/Header";
 import { Panel } from "./components/Panel";
-import { ago, GRIP_LABEL, objectLabel, regionLabel } from "./labels";
+import { ago, CONDITION_LABEL, GRIP_LABEL, objectLabel, regionLabel } from "./labels";
 import { fetchHistory } from "./state/connect";
 import { useDashboard } from "./state/store";
 import type { HistoryMsg, HistorySelection, MenuPolicy } from "./types/messages";
@@ -72,7 +72,12 @@ function Learned({ prefs }: { prefs: HistoryMsg["preferences"] }) {
   );
 }
 
+/** Only Adaptive CAVIA choices are learned; the study's other conditions are just recorded. */
+const outcome = (s: HistorySelection) =>
+  s.status === "accepted" && s.condition !== "C3_ADAPTIVE" ? "Not learned" : OUTCOME[s.status];
+
 function source(s: HistorySelection): { text: string; note?: string } {
+  if (s.condition === "C1_MANUAL") return { text: "Full menu" };
   if (s.menu === "adaptive") return { text: s.rank ? `Adaptive #${s.rank}` : "Adaptive" };
   return { text: "Full menu", note: s.compatible ? (s.items.includes(s.grip) ? undefined : "override") : "does not fit region" };
 }
@@ -104,8 +109,8 @@ function Timeline({ rows, user }: { rows: HistorySelection[]; user: string }) {
                   <span className="hs-sub">{clock(s.time)}</span>
                 </td>
                 <td>
-                  <span className="hs-main">{objectLabel(s.object)}</span>
-                  <span className="hs-sub">{regionLabel(s.region) || "Unknown region"}</span>
+                  <span className="hs-main">{s.condition === "C1_MANUAL" ? "No camera" : objectLabel(s.object)}</span>
+                  <span className="hs-sub">{s.condition === "C1_MANUAL" ? "" : regionLabel(s.region) || "Unknown region"}</span>
                 </td>
                 <td>
                   <span className="hs-grip">
@@ -122,7 +127,8 @@ function Timeline({ rows, user }: { rows: HistorySelection[]; user: string }) {
                   <span className="hs-sub">{s.items.map((g) => GRIP_LABEL[g]).join(", ")}</span>
                 </td>
                 <td>
-                  <span className="hs-outcome" data-status={s.status}>{OUTCOME[s.status]}</span>
+                  <span className="hs-outcome" data-status={s.status}>{outcome(s)}</span>
+                  {s.condition !== "C3_ADAPTIVE" && <span className="hs-sub">{CONDITION_LABEL[s.condition]}</span>}
                   {s.grasp_success != null && (
                     <span className="hs-sub">{s.grasp_success ? "grasp held" : "grasp failed"}</span>
                   )}
@@ -193,7 +199,7 @@ export function HistoryPage() {
           <Stat label="Learned" value={sum?.accepted ?? "--"} note={sum ? `${pct(sum.accepted, sum.total)} of selections` : undefined} />
           <Stat label="From Adaptive menu" value={sum ? pct(sum.adaptive, sum.total) : "--"} note={sum ? `${sum.adaptive} of ${sum.total}` : undefined} />
           <Stat label="Top suggestion taken" value={sum ? pct(sum.first_option, sum.total) : "--"} note={sum ? `${sum.first_option} times` : undefined} />
-          <Stat label="From Full menu" value={sum?.full ?? "--"} note="overrides of CAVIA" />
+          <Stat label="From Full menu" value={sum?.full ?? "--"} note="including Manual cycling" />
         </div>
       </section>
 
